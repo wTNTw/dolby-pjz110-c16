@@ -1032,7 +1032,7 @@
     $('lgRefBotItem').classList.toggle('hidden', !isStock);
     $('lgRefBotItem').classList.toggle('muted', !state.showRefBot);
 
-    var isExt = isHpBench || !!st.externalRoute;
+    var isExt = isHpBench || (!!st.externalRoute && !!st.allDevices);
     var showBotOption = !isEditing && !isExt && st.asym !== false;
     $('lgBotItem').classList.toggle('hidden', !showBotOption);
     $('lgBotItem').classList.toggle('muted', !state.showBot);
@@ -1070,16 +1070,20 @@
     }
     var ct = Array.isArray(st.curveTop) ? st.curveTop : null;
     var cb = Array.isArray(st.curveBot) ? st.curveBot : null;
-    var curveSig = ct ? (ct.length + ':' + ct[0] + ':' + ct[ct.length >> 1] + ':' + ct[ct.length - 1]) : '';
-    if (cb) curveSig += '|' + cb[0] + ':' + cb[cb.length >> 1] + ':' + cb[cb.length - 1];
+    var curveSig = ct ? ct.join(',') : '';
+    if (cb) curveSig += '|' + cb.join(',');
     return [
       document.documentElement.getAttribute('data-theme') || '',
       g.w, g.h, state.benchScene, state.preset, state.hpPreset,
       isEd ? 1 : 0, state.selIdx, state.draggingIdx,
       state.refCurve, state.showRef ? 1 : 0, state.showRefBot ? 1 : 0,
       state.showBot ? 1 : 0, state.stackView ? 1 : 0, state.legendVisible ? 1 : 0,
-      st.asym !== false ? 1 : 0, st.externalRoute ? 1 : 0,
-      st.effectivePreset || '', st.volume || 0,
+      st.asym !== false ? 1 : 0, st.externalRoute ? 1 : 0, st.allDevices ? 1 : 0,
+      st.volAdapt !== false ? 1 : 0, st.musicRecommend ? 1 : 0,
+      st.hpfHz != null ? st.hpfHz : 115,
+      st.bassTrim || 0, st.midTrim || 0, st.trebleTrim || 0,
+      st.effectivePreset || '', st.activeAppPkg || '', st.activeAppTarget || '',
+      st.volume != null ? st.volume : 110,
       curveSig, nodesSig
     ].join('|');
   }
@@ -1321,7 +1325,15 @@
     var useInstantModel = isHpBench || !isCustom
       || !freqs || !cTop
       || (isCustom && state.nodes.length > 0);
-    var asymOn = !isHpBench && (!st || (!st.externalRoute && st.asym !== false));
+    var isExtView = isHpBench || (!!st && !!st.externalRoute && !!st.allDevices);
+    var plotSt = st;
+    if (!isExtView && st && st.externalRoute) {
+      plotSt = Object.assign({}, st, { externalRoute: false });
+    }
+    if (!isCustom && plotSt && plotSt.musicRecommend && effBuiltIn !== 'airy') {
+      plotSt = Object.assign({}, plotSt, { musicRecommend: false, trebleTrim: 0 });
+    }
+    var asymOn = !isExtView && (!plotSt || plotSt.asym !== false);
 
     var stockTop = stackOn ? getStockDense(state.refCurve, 'top') : null;
     var stockBot = stackOn ? getStockDense(state.refCurve, 'bot') : null;
@@ -1330,7 +1342,7 @@
       ctx.beginPath();
       for (var b = 0; b < denseF.length; b++) {
         var bv = useInstantModel
-          ? (isCustom ? evalCustomNetDb(state.nodes, denseF[b], 2, st) : evalPresetNetDb(effBuiltIn, denseF[b], 2, st))
+          ? (isCustom ? evalCustomNetDb(state.nodes, denseF[b], 2, plotSt) : evalPresetNetDb(effBuiltIn, denseF[b], 2, plotSt))
           : interpSample(freqs, cBotArr, denseF[b]);
         bv += (stockBot ? stockBot[b] : 0);
         var bx = xOf(denseF[b], g);
@@ -1346,7 +1358,7 @@
     ctx.beginPath();
     for (var m = 0; m < denseF.length; m++) {
       var mv = useInstantModel
-        ? (isCustom ? evalCustomNetDb(state.nodes, denseF[m], asymOn ? 1 : 0, st) : evalPresetNetDb(effBuiltIn, denseF[m], asymOn ? 1 : 0, st))
+        ? (isCustom ? evalCustomNetDb(state.nodes, denseF[m], asymOn ? 1 : 0, plotSt) : evalPresetNetDb(effBuiltIn, denseF[m], asymOn ? 1 : 0, plotSt))
         : interpSample(freqs, cTop, denseF[m]);
       mv += (stockTop ? stockTop[m] : 0);
       var mx = xOf(denseF[m], g);
