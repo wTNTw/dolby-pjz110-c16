@@ -1,26 +1,38 @@
 #!/system/bin/sh
-# 卸载时安全停止常驻进程、卸载原生引擎挂载、恢复原厂 PA 寄存器并清理配置目录
+# 卸载：停止常驻进程、恢复原厂 PA 寄存器、恢复音效中心、清理早期 preinit 目录与配置
+M="${0%/*}"
+[ -f "$M/common.sh" ] && . "$M/common.sh"
+ID="${ID:-spk_eq_master}"
+BB="${BB:-/data/adb/ksu/bin/busybox}"
+R="$M/.runtime"
+CENTER=com.oplus.audio.effectcenter
 
-for f in $(grep -la '^app_process' /proc/[0-9]*/cmdline 2>/dev/null | xargs -r grep -la 'DynEqService' 2>/dev/null); do
-  p=${f#/proc/}; p=${p%/cmdline}
+eq_pids() {
+  grep -la 'DynEqService' /proc/[0-9]*/cmdline 2>/dev/null \
+    | while read -r f; do
+        [ -r "$f" ] || continue
+        argv0=$( (tr '\0' '\n' < "$f") 2>/dev/null | sed -n '1p')
+        case "$argv0" in
+          app_process|app_process32|app_process64|*/app_process|*/app_process32|*/app_process64) ;;
+          *) continue ;;
+        esac
+        p=${f#/proc/}; echo "${p%/cmdline}"
+      done
+}
+
+for p in $(eq_pids); do
   kill "$p" 2>/dev/null
 done
 sleep 1
-for f in $(grep -la '^app_process' /proc/[0-9]*/cmdline 2>/dev/null | xargs -r grep -la 'DynEqService' 2>/dev/null); do
-  p=${f#/proc/}; p=${p%/cmdline}
+for p in $(eq_pids); do
   kill -9 "$p" 2>/dev/null
 done
-
-# 解除无损挂载（重启后也会自动消失）
-if command -v nsenter >/dev/null 2>&1; then
-  nsenter -t 1 -m -- /system/bin/sh -c 'umount -l /odm/etc/audio_effects_config.xml /odm/lib64/soundfx /dev/spkeq_stage 2>/dev/null || true'
-fi
 
 restore_reg05() {
   rw="$1"; att="$2"
   [ -w "$rw" ] || return 0
   echo "0x05" > "$rw" 2>/dev/null
-  cur=$(cat "$rw" 2>/dev/null | sed -n 's/.*=0x\([0-9a-fA-F]*\).*/\1/p')
+  cur=$(cat "$rw" 2>/dev/null | sed -n 's/.*=0x\([0-9a-fA-F]*\).*/\1/p' | head -n 1)
   [ -n "$cur" ] || return 0
   hi=$(( (0x$cur) & 0xFC00 ))
   val=$(( hi | att ))
@@ -30,6 +42,41 @@ B=/sys/devices/platform/soc/9c0000.qcom,qupv3_i2c_geni_se/990000.i2c/i2c-4
 restore_reg05 "$B/4-0034/rw" 64
 restore_reg05 "$B/4-0035/rw" 48
 
-rm -rf /data/adb/spk-eq
+if [ "$(cat "$R/audioeffectcenter-disabled-by-module" 2>/dev/null)" = "$CENTER" ]; then
+  (
+    n=0
+    while [ "$(getprop sys.boot_completed)" != 1 ] && [ "$n" -lt 120 ]; do n=$((n+1)); sleep 2; done
+    sleep 10
+    for try in 1 2 3 4 5; do
+      "$BB" timeout -s TERM -k 2 10 pm enable --user 0 "$CENTER" >/dev/null 2>&1
+      "$BB" timeout -s TERM -k 2 10 pm list packages -e --user 0 "$CENTER" 2>/dev/null | grep -qF "$CENTER" && break
+      sleep 5
+    done
+  ) </dev/null >/dev/null 2>&1 &
+fi
+
+# 手动在运行中执行卸载时，尽力停止杜比守护并撤除运行时 NoMount 规则
+for svc in mio-dolby-spat mio-dolby-log mio-dolby-codec mio-dolby-dms mio-dolby-hidl; do
+  setprop ctl.stop "$svc" >/dev/null 2>&1 || true
+done
+if [ -n "$NM_DIR" ] && [ -x "$NM_DIR/bin/nm" ]; then
+  for t in /system_ext/etc/vintf/manifest.xml \
+           /vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml \
+           /system/lib64/libwilhelm.so /system/lib64/libaudioflinger.so /system_ext/lib64/libgameextimpl.so; do
+    "$BB" timeout 3 "$NM_DIR/bin/nm" rule del "$t" >/dev/null 2>&1 || true
+  done
+fi
+
+# 卸载前先解除 early-init 挂载的两个 VINTF 清单，避免删掉 gate.sh 后系统等待杜比解码服务卡机
+for t in /system_ext/etc/vintf/manifest.xml /vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml; do
+  umount "$t" 2>/dev/null || umount -l "$t" 2>/dev/null || true
+done
+
+for p in /metadata/vold/ksu/$ID /metadata/watchdog/ksu/$ID /metadata/ksu/$ID; do
+  if [ -d "$p" ] && [ ! -L "$p" ] && [ "$(readlink -f "$p")" = "$p" ]; then rm -rf "$p"; fi
+done
+/data/adb/ksud initrc refresh >/dev/null 2>&1 || true
+
+rm -rf /data/adb/spk-eq /dev/.spkeq_dex /data/vendor/dolby
 rm -f /data/vendor/audio/spkeq_params.bin /data/vendor/audio/spkeq_params.bin.tmp*
-rm -f /data/local/tmp/spkeq.out
+rm -f /data/local/tmp/spkeq.out /data/local/tmp/op13_spkeq_bt.dex /dev/op13_spkeq_notif.dex

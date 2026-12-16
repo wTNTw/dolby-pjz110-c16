@@ -2,9 +2,9 @@
 <html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-<title>一加13 音效 · 声学调音台</title>
-<script>(function(){try{var t=localStorage.getItem('spkeq_theme');if(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches)t='light';if(t)document.documentElement.setAttribute('data-theme',t);}catch(_){}})();</script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>一加13 全场景杜比 + 扬声器精校 · 声学调音台</title>
+<script>(function(){try{var m=localStorage.getItem('spkeq_theme_mode')||'auto';var t=(m==='light'||m==='dark')?m:((window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches)?'light':'dark');document.documentElement.setAttribute('data-theme',t);}catch(_){}})();</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -16,13 +16,13 @@
       <div class="brand-row">
         <span class="dot" id="statusDot"></span>
         <h1>一加13 音效</h1>
-        <span class="pill-ver" id="verTag">v3.0</span>
+        <span class="pill-ver" id="verTag">v4.1</span>
       </div>
       <div class="status-sub" id="statusSub">正在连接模块…</div>
     </div>
     <div class="top-actions">
-      <button type="button" id="btnTheme" class="icon-btn" title="切换明暗主题" aria-label="切换主题">☀</button>
-      <button type="button" id="btnAB" class="ab-btn" title="一键对比原厂声音">原厂对比</button>
+      <button type="button" id="btnTheme" class="icon-btn" title="明暗主题（跟随系统 / 浅色 / 深色）" aria-label="切换主题">◐</button>
+      <button type="button" id="btnAB" class="ab-btn" title="一键对比原厂声音">旁路对比</button>
       <button type="button" id="btnMaster" class="power-btn" aria-label="模块总开关">
         <span id="masterTxt">开启</span>
       </button>
@@ -30,9 +30,18 @@
   </header>
 
   <div id="toast" class="toast hidden" role="status"></div>
+  <div id="conflictBanner" class="conflict-banner hidden" role="alert"></div>
 
   <!-- 核心：MOONDROP 风格全频声学曲线与调音台（20Hz - 20kHz） -->
   <section class="card graph-card" id="graphCard">
+    <div class="bench-scene-bar">
+      <div class="seg-bar bench-scene-seg" id="segBenchScene">
+        <button type="button" class="seg active" data-val="spk">外放调音</button>
+        <button type="button" class="seg" data-val="hp">耳机纯净 EQ</button>
+      </div>
+      <span class="bench-scene-tag" id="benchSceneTag">双扬 1012 + 1115E</span>
+    </div>
+
     <div class="graph-head">
       <div class="graph-title-wrap">
         <h2 id="graphTitle">K1 进化版</h2>
@@ -50,7 +59,7 @@
     <!-- 参考曲线微工具栏（仿水月雨顶部工具条） -->
     <div class="graph-toolbar">
       <div class="gt-left">
-        <span class="gt-label">对照</span>
+        <span class="gt-label" id="gtRefLabel">对照</span>
         <select id="selRefCurve" class="gt-select" aria-label="对照曲线">
           <option value="music">原厂音乐</option>
           <option value="common">原厂通用</option>
@@ -62,6 +71,9 @@
       </div>
       <span class="saved-badge" id="saveBadge">已同步</span>
     </div>
+
+    <!-- 耳机纯净 EQ 专属：16 槽位快捷切换条 -->
+    <div class="hp-slot-strip hidden" id="hpSlotStrip"></div>
 
     <!-- 精密对数频响画布 -->
     <div class="canvas-stage" id="canvasStage">
@@ -173,16 +185,41 @@
   <section class="card">
     <div class="sec-head">
       <h2>调音预设</h2>
-      <span class="sec-sub">点选即刻切换，零卡顿</span>
+      <span class="sec-sub">选择音色或启用音乐推荐</span>
+    </div>
+    <div class="music-box" id="musicBox">
+      <label class="music-row" for="swMusic">
+        <span class="music-title">音乐推荐</span>
+        <span id="musicBadge" class="music-badge">已关闭</span>
+        <input type="checkbox" class="switch" id="swMusic" aria-describedby="musicState">
+      </label>
+      <div id="musicState" class="music-state" role="status">外放轻盈原声 · 耳机杜比虚拟环绕</div>
+      <details class="music-info">
+        <summary>查看推荐参数与切换规则</summary>
+        <p><b>外放（轻低频）</b>　轻盈原声 + 柔和推力 (drive=0) + 5 段透明压缩（关闭去齿音保留空气感）+ 音量自适应 + 双扬校准 + 115 Hz 高通 + 自动限幅。高音微调 −3 dB，低音和中音归零。仅 270° 横屏平衡向右调 3 dB，其他方向居中。关闭展宽、虚拟低音、硬件增压。选择「沿用个人杜比」时保留个人杜比设置，其他模式关闭外放杜比。原生 1.5 ms 优先，兼容帧长 20 ms。</p>
+        <p><b>耳机模式</b>　<b>杜比虚拟环绕</b> 适合普通双声道音乐，使用 Music + HV。<b>杜比全景声 / 系统空间音频</b> 使用下方选定的渲染器，将播放器输出的多声道音轨渲染为双耳声，普通双声道直出。<b>沿用个人杜比</b> 保留个人设置。三种模式均暂停耳机 PEQ。</p>
+        <p><b>无损切换</b>　暂时停用分应用规则；关闭推荐或切回个人模式后自动完整恢复原个人配置、原杜比场景与原空间音频开关。</p>
+      </details>
+      <div class="music-mode-wrap" id="musicHpModeRow">
+        <div class="music-mode-head">
+          <span>耳机空间策略</span>
+          <span class="music-mode-hint" id="musicHpModeHint">自动托管杜比与空间音频，退出即恢复原样</span>
+        </div>
+        <div class="seg-bar" id="segMusicHpMode">
+          <button type="button" class="seg active" data-val="spatial">杜比虚拟环绕</button>
+          <button type="button" class="seg" data-val="direct">杜比全景声</button>
+          <button type="button" class="seg" data-val="keep">沿用个人杜比</button>
+        </div>
+      </div>
     </div>
     <div class="preset-grid" id="presetGrid">
       <button type="button" class="p-card featured" data-preset="k1_evo">
-        <div class="p-top"><span class="p-name">K1 进化版</span><span class="p-tag">推荐默认</span></div>
+        <div class="p-top"><span class="p-name">K1 进化版</span><span class="p-tag">默认音色</span></div>
         <div class="p-desc">术力口与女声向，人声清亮通透、鼓点干净利落</div>
       </button>
       <button type="button" class="p-card" data-preset="bass">
         <div class="p-top"><span class="p-name">澎湃低音</span><span class="p-tag warm">暖厚低频</span></div>
-        <div class="p-desc">重低频鼓腔倾斜 + 柔化高频，浑厚有弹性且久听不刺耳</div>
+        <div class="p-desc">重低频鼓腔倾斜 + 柔化高频，浑厚有弹性且久听不刺耳（高音量极低频谐波偏高）</div>
       </button>
       <button type="button" class="p-card" data-preset="balanced">
         <div class="p-top"><span class="p-name">均衡自然</span></div>
@@ -195,6 +232,10 @@
       <button type="button" class="p-card" data-preset="vocal">
         <div class="p-top"><span class="p-name">清澈人声</span></div>
         <div class="p-desc">收紧低频轰鸣 + 推前口型结像并压齿音，听书播客追剧优选</div>
+      </button>
+      <button type="button" class="p-card featured" data-preset="airy">
+        <div class="p-top"><span class="p-name">轻盈原声</span><span class="p-tag">轻低频</span></div>
+        <div class="p-desc">收敛鼓声和低中频厚度，保留弦乐与镲片细节，人声位置自然</div>
       </button>
     </div>
 
@@ -221,6 +262,7 @@
     </div>
 
     <div id="appRulesBody" class="app-rules-body">
+      <div class="bi-note">杜比情景仅在 DAP 已开启时切换，停止播放约 3 秒后恢复。多个应用同时播放时暂停切换。音乐托管、语音、夜间、GameDAP 优先。手动调节会先恢复原情景。空间音频可能绕过普通 DAP。</div>
       <div id="appRuleList" class="app-rule-list"></div>
       <button type="button" id="btnAddApp" class="dashed-add-btn">
         <span class="plus-ico">+</span>
@@ -236,7 +278,7 @@
         <h2>空间与低音增强</h2>
         <span class="fx-pill" id="nativeFxPill">自研 1.5 ms</span>
       </div>
-      <button type="button" id="btnResetFx" class="text-btn">恢复推荐</button>
+      <button type="button" id="btnResetFx" class="text-btn">恢复默认</button>
     </div>
 
     <div class="trim-list" style="margin-top:4px">
@@ -245,7 +287,7 @@
           <span>虚拟低音 <em class="mini-tag" id="tagVbass">自研</em></span>
           <span class="tr-val" id="valVbass">50%</span>
         </div>
-        <input type="range" id="slVbass" min="0" max="100" step="5" value="50">
+        <input type="range" id="slVbass" min="0" max="100" step="5" value="50" aria-label="虚拟低音强度">
         <div class="bi-note">合成人耳可感知的低频泛音，补足手机小喇叭的下潜厚度</div>
       </div>
       <div class="trim-row">
@@ -253,7 +295,7 @@
           <span>横屏立体声拓宽 <em class="mini-tag" id="tagWidth">自研</em></span>
           <span class="tr-val" id="valWidth">60%</span>
         </div>
-        <input type="range" id="slWidth" min="0" max="100" step="5" value="60">
+        <input type="range" id="slWidth" min="0" max="100" step="5" value="60" aria-label="横屏立体声拓宽强度">
         <div class="bi-note">消除双扬近距串扰，横屏把声场推出屏幕外，竖屏自动收回</div>
       </div>
     </div>
@@ -281,15 +323,15 @@
     <div class="trim-list">
       <div class="trim-row">
         <div class="tr-head"><span>低音厚度</span><span class="tr-val" id="valBass">0.0 dB</span></div>
-        <div class="range-mid"><input type="range" id="slBass" min="-6" max="6" step="0.5" value="0"></div>
+        <div class="range-mid"><input type="range" id="slBass" min="-6" max="6" step="0.5" value="0" aria-label="低音厚度微调"></div>
       </div>
       <div class="trim-row">
         <div class="tr-head"><span>人声突出</span><span class="tr-val" id="valMid">0.0 dB</span></div>
-        <div class="range-mid"><input type="range" id="slMid" min="-6" max="6" step="0.5" value="0"></div>
+        <div class="range-mid"><input type="range" id="slMid" min="-6" max="6" step="0.5" value="0" aria-label="人声突出微调"></div>
       </div>
       <div class="trim-row">
         <div class="tr-head"><span>高音明亮</span><span class="tr-val" id="valTreble">0.0 dB</span></div>
-        <div class="range-mid"><input type="range" id="slTreble" min="-6" max="6" step="0.5" value="0"></div>
+        <div class="range-mid"><input type="range" id="slTreble" min="-6" max="6" step="0.5" value="0" aria-label="高音明亮微调"></div>
       </div>
     </div>
   </section>
@@ -304,10 +346,18 @@
     <div class="opt-list">
       <label class="opt-item">
         <div class="opt-txt">
-          <div class="opt-name">人声分离与防刺耳</div>
-          <div class="opt-desc">让人声与伴奏更有层次感，同时柔和消除尖锐齿音</div>
+          <div class="opt-name">人声分离与多段动态</div>
+          <div class="opt-desc">5 段软拐点多段压缩，让人声与伴奏更有层次感与动态密度</div>
         </div>
         <input type="checkbox" id="swMbc" class="switch">
+      </label>
+
+      <label class="opt-item">
+        <div class="opt-txt">
+          <div class="opt-name">动态去齿音 (De-Esser)</div>
+          <div class="opt-desc">5.2–9.2 kHz 自适应柔化尖锐齿音，音乐推荐模式自动关闭以保留高频空气感</div>
+        </div>
+        <input type="checkbox" id="swDeesser" class="switch">
       </label>
 
       <label class="opt-item">
@@ -329,7 +379,7 @@
       <label class="opt-item">
         <div class="opt-txt">
           <div class="opt-name">状态栏常驻通知</div>
-          <div class="opt-desc">在通知栏静默显示当前预设、方向与引擎状态，并自动防误划</div>
+          <div class="opt-desc">外放显示预设、方向与引擎；连接耳机时显示设备编码、空间音频状态与已开启的主要功能，并自动防误划</div>
         </div>
         <input type="checkbox" id="swNotifyStatus" class="switch">
       </label>
@@ -355,11 +405,11 @@
       <div class="trim-list" style="margin-top:8px">
         <div class="trim-row">
           <div class="tr-head"><span>竖屏平衡（下扬 ↔ 上扬）</span><span class="tr-val" id="valBalPort">居中</span></div>
-          <div class="range-mid"><input type="range" id="slBalPort" min="-3" max="3" step="0.5" value="0"></div>
+          <div class="range-mid"><input type="range" id="slBalPort" min="-3" max="3" step="0.5" value="0" aria-label="竖屏声道平衡"></div>
         </div>
         <div class="trim-row">
           <div class="tr-head"><span>横屏平衡（右声道 ↔ 左声道）</span><span class="tr-val" id="valBalLand">居中</span></div>
-          <div class="range-mid"><input type="range" id="slBalLand" min="-3" max="3" step="0.5" value="0"></div>
+          <div class="range-mid"><input type="range" id="slBalLand" min="-3" max="3" step="0.5" value="0" aria-label="横屏声道平衡"></div>
         </div>
       </div>
     </div>
@@ -369,9 +419,475 @@
         <span class="bi-name">低频防破音滤波</span>
         <span class="tr-val" id="valHpf">115 Hz</span>
       </div>
-      <input type="range" id="slHpf" min="0" max="160" step="5" value="115">
+      <input type="range" id="slHpf" min="0" max="180" step="5" value="115" aria-label="低频防破音高通截止频率">
       <div class="bi-note">过滤小喇叭发不出的超低频杂振，鼓点更紧实、大音量更稳（0 = 关闭）</div>
     </div>
+  </section>
+
+  <!-- 杜比全景声总控 -->
+  <section class="card" id="dolbyCard">
+    <div class="dolby-head">
+      <div class="dolby-head-left">
+        <div class="dolby-title-row">
+          <h2>杜比全景声总控</h2>
+          <span class="dolby-pill" id="dolbyPill">探测中</span>
+          <span class="dolby-scene-pill" id="dolbyScenePill">外放场景</span>
+          <button type="button" class="bt-codec-pill hidden" id="btCodecPill" title="点击切换蓝牙编码协议、采样率与位深"></button>
+        </div>
+        <div class="dolby-sub" id="dolbySub">内置移植杜比引擎（AIDL V3 · AC-4 · GameDAP · HRIR）· 外放与耳机独立记忆</div>
+      </div>
+      <div class="dolby-head-right">
+        <button type="button" id="btnDolbyReset" class="text-btn" title="重置当前情景的杜比参数">重置</button>
+        <input type="checkbox" id="swDolbyOn" class="switch" aria-label="杜比全景声总开关">
+      </div>
+    </div>
+
+    <div class="dolby-synergy-alert dolby-info-banner hidden" id="dolbyMusicLockBanner">
+      <span id="dolbyMusicLockMsg">音乐推荐正在自动托管杜比与空间音频以保证最佳听感；如需手动调节请切换为「沿用个人杜比」</span>
+      <button type="button" class="btn-align" id="btnEnableKeepDolby">切为沿用个人</button>
+    </div>
+
+    <div class="dolby-synergy-alert hidden" id="dolbyBtSpatBanner">
+      <span id="dolbyBtSpatMsg">耳机空间渲染已开启。蓝牙双声道可能绕过 DAP，听普通立体声时可关闭下方开关。</span>
+      <button type="button" class="btn-align" id="btnDisableSpatForDap">关闭多声道空间音频</button>
+    </div>
+
+    <div class="dolby-synergy-alert hidden" id="dolbySynergyBanner">
+      <span id="dolbySynergyMsg">检测到双重动态处理叠加，建议一键对齐协同</span>
+      <button type="button" class="btn-align" id="btnSynergyAlign">一键对齐</button>
+    </div>
+
+    <div class="route-check-row">
+      <div class="route-check-info">
+        <span class="bi-name" style="font-size:12px">实时音效链核验</span>
+        <span class="route-check-result" id="routeCheckResult">点击检测 DAP / SpkEq / GameDAP 挂载状态</span>
+      </div>
+      <button type="button" id="btnRouteCheck" class="chip-btn">立即核验</button>
+    </div>
+
+    <div class="route-check-row">
+      <div class="route-check-info">
+        <span class="bi-name" style="font-size:12px">本地片源检测</span>
+        <span class="route-check-result" id="dolbySourceInfo" role="status">识别 MP4 / M4A 杜比音轨，支持单音轨 AC-4 连续分片兼容转换</span>
+      </div>
+      <div class="route-check-actions">
+        <button type="button" class="chip-btn" id="ac4Save" hidden>保存兼容副本</button>
+        <label class="chip-btn" for="dolbySourceFile">选择文件</label>
+        <input type="file" id="dolbySourceFile" accept=".mp4,.m4a,audio/mp4,video/mp4" hidden>
+      </div>
+    </div>
+
+    <div class="block-item v3-divider" id="dolbySpeakerQuick" hidden>
+      <div class="bi-head"><span class="bi-name">外放杜比 · 模块预设</span></div>
+      <div class="seg-bar" id="segSpeakerPreset">
+        <button type="button" class="seg" data-val="spk_music">音乐</button>
+        <button type="button" class="seg" data-val="spk_movie">影院环绕</button>
+        <button type="button" class="seg" data-val="spk_dialog">对白</button>
+      </div>
+      <div class="bi-note">保留扬声器精校，关闭杜比均衡、低音和音量平衡。影院启用扬声器环绕与轻度对白增强，对白模式加强人声。</div>
+      <label class="opt-row">
+        <div class="opt-txt"><div class="opt-name">避免重复低音与声场拓宽</div>
+          <div class="opt-desc" id="speakerGuardHint"></div></div>
+        <input class="switch" type="checkbox" id="swSpeakerGuard">
+      </label>
+    </div>
+    <div class="block-item v3-divider" id="dolbyHpQuickWrap" style="margin-top:10px;padding-top:12px">
+      <div class="bi-head">
+        <span class="bi-name">蓝牙 / 耳机快捷方案 · 模块预设</span>
+        <span class="bi-hint">一键匹配音乐 / 影院 / 电竞 / 通勤场景</span>
+      </div>
+      <div class="seg-bar wrap-grid" id="segDolbyHpPreset">
+        <button type="button" class="seg" data-val="hp_direct">关闭杜比</button>
+        <button type="button" class="seg" data-val="hp_spatial">透明空间</button>
+        <button type="button" class="seg" data-val="hp_cinema">影院沉浸</button>
+        <button type="button" class="seg" data-val="hp_game">电竞听声</button>
+        <button type="button" class="seg" data-val="hp_commute">通勤清晰</button>
+      </div>
+      <div class="hp-eq-card" id="hpEqQuickRow">
+        <div class="hp-eq-info">
+          <div class="hp-eq-title-row">
+            <span class="opt-name">耳机纯净 PEQ</span>
+            <span class="hp-eq-badge" id="hpEqBadge">未配置</span>
+          </div>
+          <div class="opt-desc" id="hpEqSub">跳过外放增幅、1.5ms引擎与限幅，自动前级防削波，仅保留杜比与纯净 EQ</div>
+        </div>
+        <div class="hp-eq-actions">
+          <button type="button" id="btnHpEqEdit" class="chip-btn">调音台编辑</button>
+          <input type="checkbox" id="swHpEqOn" class="switch" aria-label="启用耳机纯净 PEQ">
+        </div>
+      </div>
+    </div>
+
+    <div id="dolbyBody" class="dolby-body v3-divider" style="margin-top:12px;padding-top:12px">
+      <div class="block-item">
+        <div class="bi-head">
+          <span class="bi-name">杜比场景模式</span>
+          <span class="bi-hint" id="dolbyProfHint">实时切换，无需重启</span>
+        </div>
+        <div class="seg-bar wrap-grid" id="segDolbyProfile">
+          <button type="button" class="seg" data-val="0">智能</button>
+          <button type="button" class="seg" data-val="1">电影</button>
+          <button type="button" class="seg" data-val="2">音乐</button>
+          <button type="button" class="seg" data-val="3">自定义</button>
+          <button type="button" class="seg" data-val="4">移动</button>
+          <button type="button" class="seg" data-val="5">随行</button>
+          <button type="button" class="seg" data-val="6">通勤</button>
+          <button type="button" class="seg" data-val="7">旅途</button>
+        </div>
+        <div class="dolby-prof-desc" id="dolbyProfDesc">智能识别音频内容类型，自动实时优化声场与三频平衡</div>
+        <label class="dolby-mini-sw">
+          <div>
+            <div class="opt-name">语音 Voice</div>
+            <div class="opt-desc">按外放或耳机优化对白。临时覆盖当前情景，关闭后恢复原曲线。与播客、夜间模式互斥。</div>
+          </div>
+          <input id="swDolbyVoice" type="checkbox" class="switch">
+        </label>
+        <label class="dolby-mini-sw">
+          <div>
+            <div class="opt-name">播客 Podcast</div>
+            <div class="opt-desc">轻度增强对白，均衡节目音量。保留图形均衡曲线，暂停环绕和低音增强。关闭后恢复原情景。</div>
+          </div>
+          <input id="swDolbyPodcast" type="checkbox" class="switch">
+        </label>
+        <label class="dolby-mini-sw">
+          <div>
+            <div class="opt-name">杜比语音降噪 VQE</div>
+            <div class="opt-desc" id="vqeHint">检测语音降噪组件…</div>
+          </div>
+          <input id="swDolbyVqe" type="checkbox" class="switch" disabled>
+        </label>
+      </div>
+
+      <div class="block-item v3-divider">
+        <div class="bi-head">
+          <span class="bi-name">智能均衡器 (IEQ)</span>
+          <span class="bi-hint" id="valDolbyIeqAmt">强度 6 / 16</span>
+        </div>
+        <div class="seg-bar" id="segDolbyIeq">
+          <button type="button" class="seg" data-val="0">关闭</button>
+          <button type="button" class="seg" data-val="1">细致</button>
+          <button type="button" class="seg" data-val="2">均衡</button>
+          <button type="button" class="seg" data-val="3">温暖</button>
+        </div>
+        <div style="margin-top:8px">
+          <input type="range" id="slDolbyIeqAmt" min="0" max="16" step="1" value="6" aria-label="智能均衡器强度">
+        </div>
+        <div class="bi-note" id="dolbyIeqDesc">关闭：保持原声频响曲线，不启用智能均衡动态补偿</div>
+      </div>
+
+      <div class="dolby-sliders v3-divider">
+        <div class="dolby-ctrl" id="ctrlDolbyDe">
+          <div class="dc-top">
+            <div class="dc-info">
+              <span class="bi-name">对白增强 (Dialogue Enhancer)</span>
+              <span class="tr-val" id="valDolbyDe">0 / 16</span>
+            </div>
+            <input type="checkbox" id="swDolbyDe" class="switch">
+          </div>
+          <input type="range" id="slDolbyDe" min="0" max="16" step="1" value="0" aria-label="对白增强强度">
+          <div class="bi-note">智能识别并提升电影、剧集与播客中的人声对白清晰度（全量程 0–16）</div>
+          <div class="dc-top" style="margin-top:8px">
+            <span class="opt-desc">对白背景压低 (DE Ducking)</span>
+            <span class="tr-val" id="valDolbyDeDuck">0 / 16</span>
+          </div>
+          <input type="range" id="slDolbyDeDuck" min="0" max="16" step="1" value="0" aria-label="对白背景压低强度">
+        </div>
+
+        <div class="dolby-ctrl" id="ctrlDolbyVl">
+          <div class="dc-top">
+            <div class="dc-info">
+              <span class="bi-name">音量平衡 (Volume Leveler)</span>
+              <span class="tr-val" id="valDolbyVl">0 / 10</span>
+            </div>
+            <input type="checkbox" id="swDolbyVl" class="switch">
+          </div>
+          <input type="range" id="slDolbyVl" min="0" max="10" step="1" value="0" aria-label="音量平衡强度">
+          <div class="bi-note">保持不同内容与片段间音量一致，减少忽大忽小</div>
+          <div class="dc-top" style="margin-top:8px">
+            <span class="opt-desc">输入参考电平 (DVLI)</span>
+            <span class="tr-val" id="valDolbyVlIn">-16 dB</span>
+          </div>
+          <input type="range" id="slDolbyVlIn" min="-40" max="0" step="0.0625" value="-16" aria-label="音量平衡输入参考电平">
+          <div class="dc-top" style="margin-top:8px">
+            <span class="opt-desc">输出目标响度 (DVLO)</span>
+            <span class="tr-val" id="valDolbyVlOut">-16 dB</span>
+          </div>
+          <input type="range" id="slDolbyVlOut" min="-40" max="0" step="0.0625" value="-16" aria-label="音量平衡输出目标响度">
+          <button type="button" class="chip-btn" id="vlTune">按移植项目匹配电平</button>
+          <div class="bi-note">输入参考 −16 dB；强度为 0 时输出 −20 dB，其余为 −16 dB（越接近 0 dB 输出越响，匹配后仍可手动微调）</div>
+        </div>
+
+        <div class="bi-note" id="rrNotice">混响抑制 (RR) · 正在检查引擎支持情况</div>
+        <div class="dolby-ctrl hidden" id="ctrlDolbyRr">
+          <div class="dc-top">
+            <div class="dc-info">
+              <span class="bi-name">混响抑制 (Reverb Reduction)</span>
+              <span class="tr-val" id="valDolbyRr">0 / 10</span>
+            </div>
+            <input type="checkbox" id="swDolbyRr" class="switch">
+          </div>
+          <input type="range" id="slDolbyRr" min="0" max="10" step="1" value="0" aria-label="混响抑制强度">
+        </div>
+
+        <div class="dolby-ctrl" id="ctrlDolbyVssd">
+          <div class="dc-top">
+            <div class="dc-info">
+              <span class="bi-name">立体声展宽 · 虚拟声源距离 (VSSD)</span>
+              <span class="tr-val" id="valDolbyVssd">4 / 160</span>
+            </div>
+          </div>
+          <input type="range" id="slDolbyVssd" min="4" max="160" step="1" value="4" aria-label="虚拟声源距离">
+          <div class="bi-note">调节耳机虚拟声源距离与左右声道宽度（本机移植栈范围 4–160）</div>
+        </div>
+      </div>
+
+      <div class="dolby-pair v3-divider">
+        <label class="dolby-mini-sw">
+          <div>
+            <div class="opt-name">扬声器虚拟环绕</div>
+            <div class="opt-desc">扩展外放三维环绕声场</div>
+          </div>
+          <input type="checkbox" id="swDolbySv" class="switch">
+        </label>
+        <label class="dolby-mini-sw">
+          <div>
+            <div class="opt-name">耳机虚拟环绕</div>
+            <div class="opt-desc">杜比双耳空间环绕渲染</div>
+          </div>
+          <input type="checkbox" id="swDolbyHv" class="switch">
+        </label>
+        <label class="dolby-mini-sw">
+          <div>
+            <div class="opt-name">低音增强</div>
+            <div class="opt-desc">强化低频动态与丰满度</div>
+          </div>
+          <input type="checkbox" id="swDolbyBe" class="switch">
+        </label>
+        <label class="dolby-mini-sw">
+          <div>
+            <div class="opt-name">虚拟低音 (Virtual Bass)</div>
+            <div class="opt-desc">合成低频谐波拓展下潜</div>
+          </div>
+          <input type="checkbox" id="swDolbyVb" class="switch">
+        </label>
+        <label class="dolby-mini-sw">
+          <div>
+            <div class="opt-name">夜间听音模式 · 模块预设</div>
+            <div class="opt-desc">压低爆音并突出人声对白</div>
+          </div>
+          <input type="checkbox" id="swDolbyNight" class="switch">
+        </label>
+        <label class="dolby-mini-sw" id="rowDolbyGameDap">
+          <div>
+            <div class="opt-name">游戏杜比引擎 (GameDAP)</div>
+            <div class="opt-desc">5.1.2 全景声与脚步声定位</div>
+          </div>
+          <input type="checkbox" id="swDolbyGameDap" class="switch">
+        </label>
+        <label class="dolby-mini-sw">
+          <div>
+            <div class="opt-name">外放 / 耳机独立记忆</div>
+            <div class="opt-desc">开启时切换设备自动恢复各自配置。关闭时手动调节不会覆盖已保存的预设。</div>
+          </div>
+          <input type="checkbox" id="swDolbySceneAuto" class="switch">
+        </label>
+        <label class="dolby-mini-sw">
+          <div>
+            <div class="opt-name">按耳机连接方式记忆</div>
+            <div class="opt-desc" id="dolbyHpGroupHint">蓝牙、USB、有线分别保存，关闭后恢复共享设置。</div>
+          </div>
+          <input type="checkbox" id="swDolbySplitHp" class="switch">
+        </label>
+        <label class="dolby-mini-sw">
+          <div>
+            <div class="opt-name">每副蓝牙耳机独立记忆</div>
+            <div class="opt-desc" id="dolbyBtHint">按媒体输出设备保存杜比情景，首次调节前沿用蓝牙预设。</div>
+          </div>
+          <input type="checkbox" id="swDolbyPerBt" class="switch">
+        </label>
+      </div>
+
+      <!-- 20 段杜比图形均衡器 (GEQ) -->
+      <details class="dolby-collapse" id="dolbyGeqBox">
+        <summary>
+          <span>杜比图形均衡器 (20 段 GEQ)</span>
+        </summary>
+        <div class="dolby-collapse-body">
+          <div class="geq-toolbar">
+            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer">
+              <span>启用图形均衡器</span>
+              <input type="checkbox" id="swDolbyGeq" class="switch">
+            </label>
+            <button type="button" id="btnDolbyGeqFlat" class="chip-btn">归平 (0 dB)</button>
+          </div>
+          <div class="bi-note">下方为模块扩展曲线。常规范围 ±12 dB，精细调节可用 1/16 dB。大幅提升增益可能产生削波。</div>
+          <div class="geq-opt-row">
+            <label class="opt-desc"><input type="checkbox" id="geqFullRange"> 完整量程 ±36 dB</label>
+            <label class="opt-desc"><input type="checkbox" id="geqFine"> 精细调节</label>
+          </div>
+          <div class="geq-preset-bar" id="segDolbyGeqPreset">
+            <button type="button" class="geq-pre-btn" data-val="flat">平直</button>
+            <button type="button" class="geq-pre-btn" data-val="open">细致</button>
+            <button type="button" class="geq-pre-btn" data-val="rich">丰富</button>
+            <button type="button" class="geq-pre-btn" data-val="focused">专注</button>
+            <button type="button" class="geq-pre-btn" data-val="bass">低音增强</button>
+            <button type="button" class="geq-pre-btn" data-val="vocal">清晰人声</button>
+          </div>
+          <div class="dolby-geq-preview" aria-hidden="true">
+            <svg id="dolbyGeqCurveSvg" viewBox="0 0 380 68" preserveAspectRatio="none">
+              <line x1="0" y1="34" x2="380" y2="34" class="geq-svg-zero"/>
+              <path id="dolbyGeqArea" class="geq-svg-area" d=""/>
+              <path id="dolbyGeqPath" class="geq-svg-line" d=""/>
+            </svg>
+            <div class="geq-preview-axis"><span>47 Hz</span><span>1 kHz</span><span>19.7 kHz</span></div>
+          </div>
+          <div class="geq-rack" id="dolbyGeqRack"></div>
+        </div>
+      </details>
+    </div>
+
+    <!-- 杜比全景声 (Spatializer · 5.1/7.1.4 · HRIR · AC-4 · GameDAP) -->
+    <details class="dolby-collapse" id="dolbyStackBox">
+      <summary>
+        <span>耳机空间渲染 <span class="stack-badge" id="stackModeBadge">探测中</span><span class="stack-badge muted" id="spatLiveBadge">空间音频未开</span></span>
+      </summary>
+      <div class="dolby-collapse-body">
+        <div class="boot-protect-row" id="bootProtectRow" hidden>
+          <span id="bootProtectMsg">开机自检保护已暂停本次杜比栈加载；排除冲突后可解除保护并重启重试。</span>
+          <button type="button" id="btnBootReset" class="stack-recenter-btn">解除保护</button>
+        </div>
+        <div class="bi-note mount-backend-note" id="mountBackend" role="status">元模块：NoMount</div>
+        <div class="seg-bar" id="segRenderer">
+          <button type="button" class="seg" data-val="oplus">系统空间音频</button>
+          <button type="button" class="seg" data-val="dolby">杜比全景声</button>
+        </div>
+        <div class="opt-desc">两种渲染器共用下方开关。切换会短暂中断音频，请先暂停播放。</div>
+        <label class="opt-row" id="rowDolbySpat">
+          <div class="opt-txt">
+            <div class="opt-name" id="rendererName">杜比全景声</div>
+            <div class="opt-desc" id="spatSwitchDesc">杜比全景声（Dolby Atmos）在手机端将多声道音频渲染为耳机双耳声。</div>
+          </div>
+          <input type="checkbox" id="swDolbySpat" class="switch">
+        </label>
+
+        <label class="opt-row">
+          <div class="opt-txt">
+            <div class="opt-name">随头部转动保持声场方向</div>
+            <div class="opt-desc" id="trackerHint">正在读取当前耳机的头追能力</div>
+          </div>
+          <input type="checkbox" id="swTracker" class="switch" disabled>
+        </label>
+        <div class="stack-recenter-row v3-divider">
+          <div>
+            <div class="opt-name">杜比渲染器姿态自检</div>
+            <div class="opt-desc" id="poseResult" aria-live="polite">静音模拟左右转头和回正，仅测杜比独立实例，不检测耳机传感器或当前播放。</div>
+          </div>
+          <button type="button" id="btnPoseCheck" class="stack-recenter-btn">静音自检</button>
+        </div>
+        <div class="stack-recenter-row v3-divider">
+          <div>
+            <div class="opt-name">头部追踪声场归中 (Recenter)</div>
+            <div class="opt-desc" id="spatStateDesc">开启头部追踪时，将空间音频正前方基准点重新校准至当前朝向</div>
+          </div>
+          <button type="button" id="btnRecenterSpat" class="stack-recenter-btn" disabled>校准正前方</button>
+        </div>
+
+        <div class="block-item v3-divider">
+          <div class="bi-head">
+            <span class="bi-name">系统空间音频头模</span>
+            <span class="bi-hint" id="stackHrirHint">仅系统空间音频使用</span>
+          </div>
+          <div class="seg-bar" id="segStackHrir">
+            <button type="button" class="seg" data-val="0">原厂标准</button>
+            <button type="button" class="seg" data-val="1">KU100</button>
+            <button type="button" class="seg" data-val="2">KEMAR</button>
+            <button type="button" class="seg" data-val="3">FABIAN</button>
+          </div>
+          <div class="stack-hrir-desc" id="stackHrirDesc">选择系统头模后，可在系统空间音频模式下重载。</div>
+          <div class="stack-recenter-row">
+            <div class="opt-desc" id="hrirReloadHint">暂停播放后，可短暂重开系统空间音频并核验模型加载。</div>
+            <button type="button" id="btnReloadHrir" class="stack-recenter-btn" disabled>重载并核验</button>
+          </div>
+        </div>
+
+        <div class="block-item v3-divider">
+          <div class="bi-head">
+            <span class="bi-name">AC-4 IMS 双耳调音 · 模块扩展</span>
+            <span class="bi-hint" id="ac4LiveHint">待检测解码属性</span>
+          </div>
+          <div class="seg-bar" id="segStackAc4Tune">
+            <button type="button" class="seg" data-val="0">原声直通</button>
+            <button type="button" class="seg" data-val="1">清澈均衡</button>
+            <button type="button" class="seg" data-val="2">动态均衡</button>
+            <button type="button" class="seg" data-val="3">高响厚实</button>
+          </div>
+          <div class="bi-note" id="stackAc4Desc">动态均衡（默认）：+7.5 dB 响度，贴近杜比动态 EQ 听感，适用于 QQ 音乐等 AC-4 IMS 双耳曲目</div>
+        </div>
+
+        <div class="block-item v3-divider">
+          <div class="bi-head">
+            <span class="bi-name">游戏杜比全景声渲染 (5.1.2)</span>
+            <span class="bi-hint" id="stackAgHint">修改后需重启</span>
+          </div>
+          <div class="seg-bar" id="segStackAtmosGame">
+            <button type="button" class="seg" data-val="0">原厂关闭</button>
+            <button type="button" class="seg" data-val="1">空间音频</button>
+            <button type="button" class="seg" data-val="2">双声道下混</button>
+            <button type="button" class="seg" data-val="3">GameDAP</button>
+          </div>
+          <div class="bi-note" id="stackAgDesc">GameDAP 模式下可关闭空间音频，让游戏走普通混音线程。</div>
+          <div id="gameRoutePanel" hidden>
+            <div class="opt-desc" id="gameRouteHint"></div>
+            <button type="button" class="stack-recenter-btn" id="btnGameRoute" disabled>切换游戏输出</button>
+          </div>
+        </div>
+
+        <label class="dolby-mini-sw">
+          <div>
+            <div class="opt-name">蓝牙双声道 DAP（实验）</div>
+            <div class="opt-desc">空间音频开启时为单条立体声音乐挂载 DAP。已双耳化的 IMS 也可能被处理，播放此类内容请关闭。</div>
+          </div>
+          <input type="checkbox" id="swStereoDap" class="switch">
+        </label>
+        <div class="dolby-pair v3-divider">
+          <label class="dolby-mini-sw">
+            <div>
+              <div class="opt-name">空间音频协同 (E-AC-3 12ch)</div>
+              <div class="opt-desc">需重启 · 空间音频开时自动防二次虚拟化</div>
+            </div>
+            <input type="checkbox" id="swStackFixSpat" class="switch">
+          </label>
+          <label class="dolby-mini-sw">
+            <div>
+              <div class="opt-name">AC-4 双耳转 7.1.4</div>
+              <div class="opt-desc">仅带头部追踪的耳机需要；无头追耳机建议保持关闭，避免二次虚拟化</div>
+            </div>
+            <input type="checkbox" id="swStackAc4Ims" class="switch">
+          </label>
+          <label class="dolby-mini-sw">
+            <div>
+              <div class="opt-name">AC-4 多声道输出</div>
+              <div class="opt-desc">需空间音频协同运行。重新打开片源后按耳机空间状态选择双声道或 7.1.4。</div>
+            </div>
+            <input type="checkbox" id="swStackAc4Mc" class="switch">
+          </label>
+          <label class="dolby-mini-sw">
+            <div>
+              <div class="opt-name">AC-3 / E-AC-3 解码</div>
+              <div class="opt-desc">需重启 · 补全系统杜比音轨解码</div>
+            </div>
+            <input type="checkbox" id="swStackFixAc3" class="switch">
+          </label>
+          <label class="dolby-mini-sw">
+            <div>
+              <div class="opt-name">停用 OPLUS 音效中心</div>
+              <div class="opt-desc">需重启 · 避免原厂音效与杜比冲突</div>
+            </div>
+            <input type="checkbox" id="swStackFreezeOplus" class="switch">
+          </label>
+        </div>
+      </div>
+    </details>
   </section>
 
   <!-- 进阶：硬件功放增压（默认关闭，带自动保护） -->
@@ -402,7 +918,7 @@
       <label class="opt-item" style="padding-top:2px">
         <div class="opt-txt">
           <div class="opt-name">连接耳机时保持开启</div>
-          <div class="opt-desc">默认关闭；开启后插耳机/外接设备仅生效你的 EQ 与三频微调，自动跳过扬声器校准、高通滤波、虚拟低音、立体声拓宽与多段压缩，避免耳机曲线失真</div>
+          <div class="opt-desc">默认关闭；开启后插耳机/外接设备仅生效当前 EQ 与自动前级防削波，自动跳过三频微调、扬声器校准、高通滤波、虚拟低音、立体声拓宽、多段压缩与动态去齿音，避免耳机曲线失真</div>
         </div>
         <input type="checkbox" id="swAllDev" class="switch">
       </label>
@@ -455,7 +971,7 @@
     </div>
   </details>
 
-  <footer class="foot">一加13 音效 v3.0 · 600斤的立子 · 自研低延迟引擎 + 真机双麦实测校准</footer>
+  <footer class="foot">一加13 音效 v4.1 · 600斤的立子 · 自研低延迟引擎 + 杜比全景声全栈 + Dayton iMM-6 实测校准</footer>
 </div>
 
 <!-- 浮层：水月雨风格滤波器类型选择菜单 -->
@@ -481,6 +997,7 @@
           <button type="button" class="tpl-pill" data-tpl="bass">澎湃低音</button>
           <button type="button" class="tpl-pill" data-tpl="balanced">均衡自然</button>
           <button type="button" class="tpl-pill" data-tpl="punch">高能饱满</button>
+          <button type="button" class="tpl-pill" data-tpl="airy">轻盈原声</button>
           <button type="button" class="tpl-pill" data-tpl="vocal">清澈人声</button>
         </div>
       </div>
@@ -549,12 +1066,93 @@
           <option value="night">夜间均衡</option>
           <option value="cinema">影院对白</option>
         </select>
+        <select id="selAssignDap" class="pill-select compact" aria-label="杜比情景">
+          <option value="">杜比：跟随</option>
+          <option value="0">杜比：智能</option><option value="1">杜比：影院</option>
+          <option value="2">杜比：音乐</option><option value="3">杜比：自定义</option>
+          <option value="4">杜比：移动</option><option value="5">杜比：随行</option>
+          <option value="6">杜比：通勤</option><option value="7">杜比：旅途</option>
+        </select>
+        <select id="selAssignBtMode" class="pill-select compact" aria-label="蓝牙编码策略">
+          <option value="">蓝牙：跟随</option>
+          <option value="lowlat">蓝牙：低延迟</option>
+          <option value="hires">蓝牙：高音质</option>
+        </select>
         <button type="button" id="btnSaveAppRule" class="btn primary">保存</button>
       </div>
     </div>
   </div>
 </div>
 
+<div id="btCodecModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="btCodecModalTitle">
+  <div class="modal-backdrop" data-close="btCodecModal"></div>
+  <div class="modal-sheet">
+    <div class="modal-head">
+      <h3 id="btCodecModalTitle">蓝牙高清编码设置</h3>
+      <button type="button" class="modal-close" data-close="btCodecModal" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="bt-telemetry-card" id="btModalSummary">正在读取蓝牙链路…</div>
+      <div class="bt-modal-hint hidden" id="btModalHint"></div>
+
+      <div class="block-item bt-sec">
+        <div class="bi-head">
+          <span class="bi-name">音频编码协议</span>
+          <span class="bi-hint">仅显示当前耳机支持的协议</span>
+        </div>
+        <div class="bt-seg-grid" id="segBtCodec"></div>
+      </div>
+
+      <div class="block-item v3-divider bt-sec">
+        <div class="bi-head">
+          <span class="bi-name">采样率</span>
+          <span class="bi-hint">灰显表示当前耳机未开放</span>
+        </div>
+        <div class="bt-seg-grid cols-3" id="segBtSr"></div>
+      </div>
+
+      <div class="block-item v3-divider bt-sec">
+        <div class="bi-head">
+          <span class="bi-name">位深</span>
+          <span class="bi-hint">优先 24 bit 保留更高动态</span>
+        </div>
+        <div class="bt-seg-grid cols-3" id="segBtBits"></div>
+      </div>
+
+      <div class="block-item v3-divider bt-sec hidden" id="btQualityBlock">
+        <div class="bi-head">
+          <span class="bi-name">码率 / 质量模式</span>
+          <span class="bi-hint" id="btQualityHint">锁定高码率可防自动降档</span>
+        </div>
+        <div class="bt-seg-grid cols-3" id="segBtQuality"></div>
+      </div>
+
+      <div class="bt-auto-opts v3-divider">
+        <label class="bt-opt-card">
+          <div class="opt-txt">
+            <div class="opt-name">重连自动恢复此耳机偏好</div>
+            <div class="opt-desc" id="btSavedSub">按设备独立记忆编码、采样率、位深与码率</div>
+          </div>
+          <input type="checkbox" id="swBtAutoRestore" class="switch" checked>
+        </label>
+        <label class="bt-opt-card">
+          <div class="opt-txt">
+            <div class="opt-name">强干扰智能防卡顿降档</div>
+            <div class="opt-desc">锁高码率遇连续丢包仅降一档，稳定 20 秒后自动回升</div>
+          </div>
+          <input type="checkbox" id="swBtSmartAbr" class="switch">
+        </label>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" id="btnBtCodecBest" class="btn">拉满耳机最高规格</button>
+      <button type="button" class="btn primary" data-close="btCodecModal">完成</button>
+    </div>
+  </div>
+</div>
+
+<script src="ac4-flat.js"></script>
+<script src="stream-info.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -3,5 +3,12 @@ build/
 out/
 *.dex
 *.class
+*.so
+*.apk
+*.hrir
 .DS_Store
 docs/GitHub发布文案.md
+
+# Proprietary Dolby / OEM payloads (excluded from public repository)
+dolby_payload/
+spatial/

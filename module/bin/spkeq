@@ -1,14 +1,12 @@
 #!/system/bin/sh
 # ==============================================================================
-# spkeq —— 一加13 扬声器音效 v3.0 统一控制接口（供 WebUI / action.sh / 终端调用）
+# spkeq —— 一加13 全场景杜比 + 扬声器精校 v4.1 统一控制接口（供 WebUI / action.sh / 终端调用）
 # ==============================================================================
-MODDIR="${0%/*}"
-case "$MODDIR" in
-  */bin) MODDIR="${MODDIR%/bin}" ;;
-esac
+MODDIR=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P) || exit 1
 D="/data/adb/spk-eq"
 EC="$D/engine.conf"
 CONF="$D/conf"
+HP_CONF="$D/hp_eq.conf"
 SLOTS_DIR="$D/slots"
 SLOTS_IDX="$SLOTS_DIR/index"
 APP_RULES="$D/app_rules.conf"
@@ -24,20 +22,27 @@ TAB="$(printf '\t')"
 mkdir -p "$D"
 
 eq_pids() {
-  grep -la '^app_process' /proc/[0-9]*/cmdline 2>/dev/null \
-    | xargs -r grep -la 'DynEqService' 2>/dev/null \
+  grep -la 'DynEqService' /proc/[0-9]*/cmdline 2>/dev/null \
     | while read -r f; do
+        [ -r "$f" ] || continue
+        argv0=$( (tr '\0' '\n' < "$f") 2>/dev/null | sed -n '1p')
+        case "$argv0" in
+          app_process|app_process32|app_process64|*/app_process|*/app_process32|*/app_process64) ;;
+          *) continue ;;
+        esac
+        (tr '\0' ' ' < "$f") 2>/dev/null | grep -Eq ' --(post-notif|cancel-notif|dump-apps|set-bt-codec)([[:space:]]|$)' && continue
         p="${f#/proc/}"; echo "${p%/cmdline}"
       done
 }
 
 write_default_engine_conf() {
-  cat > "$EC" <<'EOF'
-# 一加13 扬声器音效 v3.0 引擎配置（修改后实时无爆音生效）
+  local tmp="$EC.tmp.$$"
+  cat > "$tmp" <<'EOF'
+# 一加13 全场景杜比 + 扬声器精校 v4.1 引擎配置（修改后实时无爆音生效）
 # 底层引擎: auto=原生1.5ms时域引擎优先(异常自动回退) | fft=兼容模式
 engine_mode=auto
 
-# 预设: k1_evo(K1进化) | bass(澎湃低音) | balanced(均衡自然) | punch(高能饱满) | vocal(清澈人声) | custom | slot:s<N>
+# 预设: k1_evo(K1进化) | bass(澎湃低音) | balanced(均衡自然) | punch(高能饱满) | airy(轻盈原声) | vocal(清澈人声) | custom | slot:s<N>
 preset=k1_evo
 
 # 软推力（纯 DSP 动态密度）: 0=原汁保守 | 1=标准软推力(默认) | 2=强效软推力
@@ -49,8 +54,11 @@ vbass=50
 # 横屏立体声拓宽（0..100%，原生引擎生效，竖屏自动收回）
 width=60
 
-# 5段软拐点多段压缩 MBC（分离度+软推力+动态去齿音）: 1=开 | 0=关
+# 5段软拐点多段压缩 MBC（分离度+软推力）: 1=开 | 0=关
 mbc=1
+
+# 独立动态去齿音 De-Esser（5.2-9.2kHz 自适应压制）: 1=开 | 0=关
+deesser=1
 
 # 动态风格: standard(标准) | night(夜间均衡) | cinema(影院对白)
 mbc_mode=standard
@@ -80,8 +88,14 @@ smooth_custom=1
 # 应用专属音效自动切换（按当前发声应用匹配 app_rules.conf）: 1=开 | 0=关
 app_auto=1
 
-# 状态栏常驻状态通知（支持 2.5s 自动守护）: 1=开 | 0=关
+# 状态栏常驻状态通知（支持守护）: 1=开 | 0=关
 notify_status=1
+dolby_scene_auto=1
+dolby_split_hp=0
+dolby_per_bt=0
+speaker_dap_guard=0
+bt_auto_restore=1
+bt_smart_abr=0
 
 # 三频实时微调偏移（-6.0 .. +6.0 dB）
 bass_trim=0.0
@@ -90,8 +104,15 @@ treble_trim=0.0
 
 # 限幅器阈值: auto=音量自适应防削波(推荐) | -99=关闭 | 数值(如 -6.0)
 limiter=auto
+
+# 耳机专属 PEQ 与音乐推荐覆盖状态
+hp_eq_on=0
+hp_preset=hp_custom
+music_recommend=0
+music_keep_dolby=0
+music_hp_mode=spatial
 EOF
-  chmod 644 "$EC"
+  chmod 644 "$tmp" && mv -f "$tmp" "$EC"
 }
 
 ensure_engine_conf() {
@@ -102,7 +123,7 @@ start_service() {
   [ -n "$(eq_pids)" ] && return 0
   ensure_engine_conf
   cd "$D" 2>/dev/null || return 1
-  nohup sh -c "CLASSPATH=$MODDIR/spk-eq.dex app_process /system/bin DynEqService" \
+  nohup sh -c "CLASSPATH=$MODDIR/spk-eq.dex exec app_process /system/bin DynEqService" \
     > /data/local/tmp/spkeq.out 2>&1 < /dev/null &
   i=0
   while [ $i -lt 10 ]; do
@@ -133,10 +154,11 @@ json_escape_str() {
   printf '%s' "$1" | awk '
     BEGIN { ORS=""; printf "\"" }
     {
-      gsub(/\\/, "\\\\")
+      gsub(/\\/, "&&")
       gsub(/"/, "\\\"")
       gsub(/\r/, "")
       gsub(/\t/, "\\t")
+      gsub(/[\001-\010\013\014\016-\037]/, "")
       if (NR > 1) printf "\\n"
       printf "%s", $0
     }
@@ -149,14 +171,15 @@ json_escape_file() {
     printf '""'
     return
   fi
-  # 用 awk 安全转义为 JSON 字符串
+  # 用 awk 安全转义为 JSON 字符串（含控制字符净化）
   awk '
     BEGIN { ORS=""; printf "\"" }
     {
-      gsub(/\\/, "\\\\")
+      gsub(/\\/, "&&")
       gsub(/"/, "\\\"")
       gsub(/\r/, "")
       gsub(/\t/, "\\t")
+      gsub(/[\001-\010\013\014\016-\037]/, "")
       if (NR > 1) printf "\\n"
       printf "%s", $0
     }
@@ -164,13 +187,31 @@ json_escape_file() {
   ' "$1"
 }
 
+is_signed_int() {
+  case "$1" in
+    -[0-9]*)
+      case "${1#-}" in *[!0-9]*) return 1 ;; esac ;;
+    [0-9]*)
+      case "$1" in *[!0-9]*) return 1 ;; esac ;;
+    *) return 1 ;;
+  esac
+  return 0
+}
+
 is_valid_slot_id() {
-  echo "$1" | grep -Eq '^s[0-9]+$'
+  case "$1" in
+    s[0-9]*) ;;
+    *) return 1 ;;
+  esac
+  case "${1#s}" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  return 0
 }
 
 is_valid_preset_val() {
   case "$1" in
-    k1_evo|bass|balanced|punch|vocal|custom) return 0 ;;
+    k1_evo|bass|balanced|punch|airy|vocal|custom) return 0 ;;
     slot:*)
       is_valid_slot_id "${1#slot:}"
       return $? ;;
@@ -179,16 +220,15 @@ is_valid_preset_val() {
 }
 
 is_valid_pkg() {
-  echo "$1" | grep -Eq '^[a-zA-Z0-9._]+$' || return 1
   case "$1" in
-    *..*|.*|*.) return 1 ;;
+    ''|*[!a-zA-Z0-9._]*|*..*|.*|*.) return 1 ;;
   esac
   return 0
 }
 
 decode_label_b64() {
   [ -n "$1" ] || return 0
-  raw=$(printf '%s' "$1" | base64 -d 2>/dev/null) || return 1
+  raw=$(printf '%s' "$1" | b64_decode) || return 1
   clean=$(printf '%s' "$raw" | tr '\r\n\t' '   ' | sed 's/^ *//;s/ *$//')
   # 限制长度（UTF-8 <= 120 字节，避免半截多字节字符）
   bytes=$(printf '%s' "$clean" | wc -c | tr -d ' ')
@@ -203,9 +243,18 @@ slot_exists() {
   awk -F '\t' -v id="$1" '$1 == id { found=1; exit } END { exit(found ? 0 : 1) }' "$SLOTS_IDX"
 }
 
-cmd_slot_create() {
+clear_music_rec_if_active() {
+  if [ -f "$EC" ] && grep -Eq '^[[:space:]]*music_recommend[[:space:]]*=[[:space:]]*1[[:space:]]*$' "$EC"; then
+    set_kv music_recommend 0 >/dev/null && echo "OK music_recommend=0"
+  fi
+}
+
+cmd_slot_create() (
   name_b64="$1"
   conf_b64="$2"
+  bind_key="${3:-preset}"
+  exec 8>"$D/slots.lock" || exit 1
+  flock -x 0 <&8 || { echo "ERR slots lock"; exit 1; }
   mkdir -p "$SLOTS_DIR"
   count=0
   if [ -f "$SLOTS_IDX" ]; then
@@ -213,7 +262,7 @@ cmd_slot_create() {
   fi
   if [ "$count" -ge "$MAX_SLOTS" ]; then
     echo "ERR max slots ($MAX_SLOTS) reached"
-    return 1
+    exit 1
   fi
 
   max_id=0
@@ -233,18 +282,18 @@ cmd_slot_create() {
 
   sname=""
   if [ -n "$name_b64" ]; then
-    sname=$(decode_label_b64 "$name_b64") || { echo "ERR invalid name"; return 1; }
+    sname=$(decode_label_b64 "$name_b64") || { echo "ERR invalid name"; exit 1; }
   fi
   [ -n "$sname" ] || sname="自定义 $((max_id + 1))"
 
   cfile="$SLOTS_DIR/$next_id.conf"
   ctmp="$cfile.tmp.$$"
   if [ -n "$conf_b64" ]; then
-    printf '%s' "$conf_b64" | base64 -d > "$ctmp" 2>/dev/null || { rm -f "$ctmp"; echo "ERR base64 decode conf"; return 1; }
+    printf '%s' "$conf_b64" | b64_decode > "$ctmp" || { rm -f "$ctmp"; echo "ERR base64 decode conf"; exit 1; }
   else
     : > "$ctmp"
   fi
-  chmod 644 "$ctmp" && mv -f "$ctmp" "$cfile"
+  chmod 644 "$ctmp" && mv -f "$ctmp" "$cfile" || { rm -f "$ctmp"; echo "ERR write conf"; exit 1; }
 
   itmp="$SLOTS_IDX.tmp.$$"
   if [ -f "$SLOTS_IDX" ]; then
@@ -253,130 +302,180 @@ cmd_slot_create() {
     : > "$itmp"
   fi
   printf '%s\t%s\n' "$next_id" "$sname" >> "$itmp"
-  chmod 644 "$itmp" && mv -f "$itmp" "$SLOTS_IDX"
+  chmod 644 "$itmp" && mv -f "$itmp" "$SLOTS_IDX" || { rm -f "$itmp" "$cfile"; echo "ERR write index"; exit 1; }
 
-  set_kv preset "slot:$next_id" >/dev/null || return 1
+  if [ "$bind_key" = "hp_preset" ]; then
+    set_out=$(set_many "hp_preset=slot:$next_id" hp_eq_on=1)
+  else
+    set_out=$(set_kv preset "slot:$next_id")
+  fi
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    rm -f "$cfile"
+    if [ -f "$SLOTS_IDX" ]; then
+      awk -F '\t' -v id="$next_id" '$1 != id && NF > 0 { print }' "$SLOTS_IDX" > "$itmp" \
+        && chmod 644 "$itmp" && mv -f "$itmp" "$SLOTS_IDX"
+    fi
+    echo "$set_out"
+    exit 1
+  fi
   echo "OK $next_id"
-}
+  case "$set_out" in *music_recommend=0*) echo "OK music_recommend=0" ;; esac
+)
 
-cmd_slot_rename() {
+cmd_slot_rename() (
   sid="$1"
   name_b64="$2"
-  is_valid_slot_id "$sid" || { echo "ERR invalid slot id"; return 1; }
-  slot_exists "$sid" || { echo "ERR slot not found"; return 1; }
-  [ -n "$name_b64" ] || { echo "ERR empty name"; return 1; }
-  sname=$(decode_label_b64 "$name_b64") || { echo "ERR invalid name"; return 1; }
-  [ -n "$sname" ] || { echo "ERR empty name"; return 1; }
+  is_valid_slot_id "$sid" || { echo "ERR invalid slot id"; exit 1; }
+  [ -n "$name_b64" ] || { echo "ERR empty name"; exit 1; }
+  sname=$(decode_label_b64 "$name_b64") || { echo "ERR invalid name"; exit 1; }
+  [ -n "$sname" ] || { echo "ERR empty name"; exit 1; }
+
+  exec 8>"$D/slots.lock" || exit 1
+  flock -x 0 <&8 || { echo "ERR slots lock"; exit 1; }
+  slot_exists "$sid" || { echo "ERR slot not found"; exit 1; }
 
   itmp="$SLOTS_IDX.tmp.$$"
   NEW_NAME="$sname" awk -F '\t' -v OFS='\t' -v id="$sid" '
     $1 == id { print id, ENVIRON["NEW_NAME"]; next }
     { print }
-  ' "$SLOTS_IDX" > "$itmp" && chmod 644 "$itmp" && mv -f "$itmp" "$SLOTS_IDX"
+  ' "$SLOTS_IDX" > "$itmp" && chmod 644 "$itmp" && mv -f "$itmp" "$SLOTS_IDX" || { rm -f "$itmp"; echo "ERR rename"; exit 1; }
   echo "OK $sid"
-}
+)
 
-cmd_slot_save() {
+cmd_slot_save() (
   sid="$1"
   conf_b64="$2"
-  is_valid_slot_id "$sid" || { echo "ERR invalid slot id"; return 1; }
-  [ -n "$conf_b64" ] || { echo "ERR empty payload"; return 1; }
+  is_valid_slot_id "$sid" || { echo "ERR invalid slot id"; exit 1; }
+  [ -n "$conf_b64" ] || { echo "ERR empty payload"; exit 1; }
+
+  exec 8>"$D/slots.lock" || exit 1
+  flock -x 0 <&8 || { echo "ERR slots lock"; exit 1; }
   cfile="$SLOTS_DIR/$sid.conf"
   if ! slot_exists "$sid" && [ ! -f "$cfile" ]; then
     echo "ERR slot not found"
-    return 1
+    exit 1
   fi
   mkdir -p "$SLOTS_DIR"
   ctmp="$cfile.tmp.$$"
-  printf '%s' "$conf_b64" | base64 -d > "$ctmp" 2>/dev/null || { rm -f "$ctmp"; echo "ERR base64 decode"; return 1; }
-  chmod 644 "$ctmp" && mv -f "$ctmp" "$cfile"
+  printf '%s' "$conf_b64" | b64_decode > "$ctmp" || { rm -f "$ctmp"; echo "ERR base64 decode"; exit 1; }
+  chmod 644 "$ctmp" && mv -f "$ctmp" "$cfile" || { rm -f "$ctmp"; echo "ERR write conf"; exit 1; }
   echo "OK $sid"
-}
+  clear_music_rec_if_active
+)
 
-cmd_slot_delete() {
+cmd_slot_delete() (
   sid="$1"
-  is_valid_slot_id "$sid" || { echo "ERR invalid slot id"; return 1; }
+  is_valid_slot_id "$sid" || { echo "ERR invalid slot id"; exit 1; }
+  exec 8>"$D/slots.lock" || exit 1
+  flock -x 0 <&8 || { echo "ERR slots lock"; exit 1; }
+
   rm -f "$SLOTS_DIR/$sid.conf"
   if [ -f "$SLOTS_IDX" ]; then
     itmp="$SLOTS_IDX.tmp.$$"
     awk -F '\t' -v id="$sid" '$1 != id && NF > 0 { print }' "$SLOTS_IDX" > "$itmp" \
-      && chmod 644 "$itmp" && mv -f "$itmp" "$SLOTS_IDX"
+      && chmod 644 "$itmp" && mv -f "$itmp" "$SLOTS_IDX" \
+      || { rm -f "$itmp"; echo "ERR write slots index"; exit 1; }
   fi
-  # 若当前全局预设指向该槽位，自动回退到 k1_evo
+  # 若当前全局预设或耳机预设指向该槽位，自动回退且保留 music_recommend 状态
   ensure_engine_conf
+  keep_mr=""
+  grep -Eq '^[[:space:]]*music_recommend[[:space:]]*=[[:space:]]*1[[:space:]]*$' "$EC" && keep_mr="music_recommend=1"
   cur_preset=$(awk -F '=' '/^[[:space:]]*preset[[:space:]]*=/{ v=$2; gsub(/[[:space:]]/, "", v); print v }' "$EC" | tail -n 1)
   if [ "$cur_preset" = "slot:$sid" ]; then
-    set_kv preset k1_evo >/dev/null
+    set_many preset=k1_evo $keep_mr >/dev/null
+  fi
+  cur_hp=$(awk -F '=' '/^[[:space:]]*hp_preset[[:space:]]*=/{ v=$2; gsub(/[[:space:]]/, "", v); print v }' "$EC" | tail -n 1)
+  if [ "$cur_hp" = "slot:$sid" ]; then
+    set_many hp_preset=hp_custom $keep_mr >/dev/null
   fi
   # 清理指向该槽位的应用规则
   if [ -f "$APP_RULES" ]; then
-    rtmp="$APP_RULES.tmp.$$"
-    awk -F '\t' -v tgt="slot:$sid" '$2 != tgt && NF > 0 { print }' "$APP_RULES" > "$rtmp" \
-      && chmod 644 "$rtmp" && mv -f "$rtmp" "$APP_RULES"
+    (
+      exec 7>"$D/app_rules.lock" || exit 1
+      flock -x 0 <&7 || exit 1
+      rtmp="$APP_RULES.tmp.$$"
+      awk -F '\t' -v tgt="slot:$sid" '$2 != tgt && NF > 0 { print }' "$APP_RULES" > "$rtmp" \
+        && chmod 644 "$rtmp" && mv -f "$rtmp" "$APP_RULES" \
+        || { rm -f "$rtmp"; echo "ERR write app_rules"; exit 1; }
+    )
   fi
   echo "OK deleted $sid"
-}
+)
 
-cmd_app_set() {
+cmd_app_set() (
   pkg="$1"
   tgt="$2"
   fms="${3:-0}"
   lbl_b64="$4"
   vpct="${5:--1}"
   mmode="${6:-}"
-  is_valid_pkg "$pkg" || { echo "ERR invalid package"; return 1; }
+  btmode="${7:-}"
+  dp="${8:-follow}"
+  case "$dp" in follow) dp="" ;; [0-7]) ;; *) echo "ERR invalid DAP profile"; exit 1 ;; esac
+  is_valid_pkg "$pkg" || { echo "ERR invalid package"; exit 1; }
   if [ "$tgt" != "bypass" ]; then
-    is_valid_preset_val "$tgt" || { echo "ERR invalid target"; return 1; }
+    is_valid_preset_val "$tgt" || { echo "ERR invalid target"; exit 1; }
     case "$tgt" in
       slot:*)
         sid="${tgt#slot:}"
-        [ -f "$SLOTS_DIR/$sid.conf" ] || { echo "ERR slot not found"; return 1; } ;;
+        [ -f "$SLOTS_DIR/$sid.conf" ] || { echo "ERR slot not found"; exit 1; } ;;
     esac
   fi
   case "$fms" in
     0|10|20|40) ;;
-    *) echo "ERR invalid frame_ms"; return 1 ;;
+    *) echo "ERR invalid frame_ms"; exit 1 ;;
   esac
   if [ "$vpct" != "-1" ]; then
-    echo "$vpct" | grep -Eq '^[0-9]+$' || { echo "ERR invalid vol_pct"; return 1; }
-    [ "$vpct" -ge 0 ] && [ "$vpct" -le 100 ] || { echo "ERR vol_pct out of range"; return 1; }
+    case "$vpct" in ''|*[!0-9]*) echo "ERR invalid vol_pct"; exit 1 ;; esac
+    [ "$vpct" -ge 0 ] && [ "$vpct" -le 100 ] || { echo "ERR vol_pct out of range"; exit 1; }
   fi
   case "$mmode" in
     ""|follow) mmode="" ;;
     standard|night|cinema) ;;
-    *) echo "ERR invalid mbc_mode"; return 1 ;;
+    *) echo "ERR invalid mbc_mode"; exit 1 ;;
+  esac
+  case "$btmode" in
+    ""|follow) btmode="" ;;
+    lowlat|hires) ;;
+    *) echo "ERR invalid bt_mode"; exit 1 ;;
   esac
   lbl=""
   if [ -n "$lbl_b64" ]; then
-    lbl=$(decode_label_b64 "$lbl_b64") || { echo "ERR invalid label"; return 1; }
+    lbl=$(decode_label_b64 "$lbl_b64") || { echo "ERR invalid label"; exit 1; }
   fi
   [ -n "$lbl" ] || lbl="$pkg"
 
+  exec 7>"$D/app_rules.lock" || exit 1
+  flock -x 0 <&7 || { echo "ERR app_rules lock"; exit 1; }
   rtmp="$APP_RULES.tmp.$$"
   if [ -f "$APP_RULES" ]; then
-    APP_LABEL="$lbl" awk -F '\t' -v OFS='\t' -v p="$pkg" -v t="$tgt" -v fm="$fms" -v vp="$vpct" -v mm="$mmode" '
+    APP_LABEL="$lbl" awk -F '\t' -v OFS='\t' -v p="$pkg" -v t="$tgt" -v fm="$fms" -v vp="$vpct" -v mm="$mmode" -v bm="$btmode" -v dp="$dp" '
       BEGIN { found=0 }
-      $1 == p { print p, t, fm, ENVIRON["APP_LABEL"], vp, mm; found=1; next }
+      $1 == p { print p, t, fm, ENVIRON["APP_LABEL"], vp, mm, bm, dp; found=1; next }
       NF > 0 { print }
-      END { if (!found) print p, t, fm, ENVIRON["APP_LABEL"], vp, mm }
+      END { if (!found) print p, t, fm, ENVIRON["APP_LABEL"], vp, mm, bm, dp }
     ' "$APP_RULES" > "$rtmp"
   else
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$pkg" "$tgt" "$fms" "$lbl" "$vpct" "$mmode" > "$rtmp"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$pkg" "$tgt" "$fms" "$lbl" "$vpct" "$mmode" "$btmode" "$dp" > "$rtmp"
   fi
-  chmod 644 "$rtmp" && mv -f "$rtmp" "$APP_RULES"
+  chmod 644 "$rtmp" && mv -f "$rtmp" "$APP_RULES" || { rm -f "$rtmp"; echo "ERR write app_rules"; exit 1; }
   echo "OK $pkg=$tgt"
-}
+)
 
-cmd_app_del() {
+cmd_app_del() (
   pkg="$1"
-  is_valid_pkg "$pkg" || { echo "ERR invalid package"; return 1; }
+  is_valid_pkg "$pkg" || { echo "ERR invalid package"; exit 1; }
+  exec 7>"$D/app_rules.lock" || exit 1
+  flock -x 0 <&7 || { echo "ERR app_rules lock"; exit 1; }
   if [ -f "$APP_RULES" ]; then
     rtmp="$APP_RULES.tmp.$$"
     awk -F '\t' -v p="$pkg" '$1 != p && NF > 0 { print }' "$APP_RULES" > "$rtmp" \
-      && chmod 644 "$rtmp" && mv -f "$rtmp" "$APP_RULES"
+      && chmod 644 "$rtmp" && mv -f "$rtmp" "$APP_RULES" \
+      || { rm -f "$rtmp"; echo "ERR write app_rules"; exit 1; }
   fi
   echo "OK deleted $pkg"
-}
+)
 
 cmd_apps_dump() {
   force="$1"
@@ -398,7 +497,13 @@ print_slots_json() {
   printf '['
   first=1
   if [ -f "$SLOTS_IDX" ]; then
-    while IFS="$TAB" read -r sid sname || [ -n "$sid" ]; do
+    while IFS= read -r line || [ -n "$line" ]; do
+      [ -n "$line" ] || continue
+      sid="${line%%"$TAB"*}"
+      case "$line" in
+        *"$TAB"*) sname="${line#*"$TAB"}"; sname="${sname%%"$TAB"*}" ;;
+        *) sname="" ;;
+      esac
       is_valid_slot_id "$sid" || continue
       [ -n "$sname" ] || sname="$sid"
       if [ "$first" -eq 0 ]; then printf ','; fi
@@ -414,38 +519,55 @@ print_slots_json() {
 }
 
 print_app_rules_json() {
-  printf '['
-  first=1
-  if [ -f "$APP_RULES" ]; then
-    while IFS="$TAB" read -r rpkg rtgt rfm rlbl rvp rmm || [ -n "$rpkg" ]; do
-      case "$rpkg" in ''|'#'*) continue ;; esac
-      is_valid_pkg "$rpkg" || continue
-      case "$rfm" in 10|20|40) ;; *) rfm=0 ;; esac
-      [ -n "$rlbl" ] || rlbl="$rpkg"
-      if ! echo "$rvp" | grep -Eq '^[0-9]+$' || [ "$rvp" -gt 100 ]; then
-        rvp=-1
-      fi
-      case "$rmm" in standard|night|cinema) ;; *) rmm="" ;; esac
-      if [ "$first" -eq 0 ]; then printf ','; fi
-      first=0
-      printf '{"pkg":'
-      json_escape_str "$rpkg"
-      printf ',"target":'
-      json_escape_str "$rtgt"
-      printf ',"frameMs":%s,"label":' "$rfm"
-      json_escape_str "$rlbl"
-      printf ',"volPct":%s,"mbcMode":' "$rvp"
-      json_escape_str "$rmm"
-      printf '}'
-    done < "$APP_RULES"
+  if [ ! -f "$APP_RULES" ]; then
+    printf '[]'
+    return
   fi
-  printf ']'
+  awk -F '\t' '
+    function jesc(s) {
+      gsub(/\\/, "&&", s)
+      gsub(/"/, "\\\"", s)
+      gsub(/\r/, "", s)
+      gsub(/\t/, "\\t", s)
+      gsub(/[\001-\010\013\014\016-\037]/, "", s)
+      return "\"" s "\""
+    }
+    BEGIN { ORS=""; printf "["; first=1 }
+    {
+      pkg=$1
+      if (pkg == "" || substr(pkg,1,1) == "#") next
+      if (pkg !~ /^[a-zA-Z0-9._]+$/ || pkg ~ /\.\./ || substr(pkg,1,1) == "." || substr(pkg,length(pkg),1) == ".") next
+      tgt=$2
+      fm=$3
+      if (fm != "10" && fm != "20" && fm != "40") fm = "0"
+      lbl=$4
+      if (lbl == "") lbl = pkg
+      vp=$5
+      if (vp !~ /^[0-9]+$/ || vp + 0 > 100) vp = -1
+      else vp = vp + 0
+      mm=$6
+      if (mm != "standard" && mm != "night" && mm != "cinema") mm = ""
+      dp=($8 ~ /^[0-7]$/ ? $8+0 : -1)
+      bm=$7
+      if (bm != "lowlat" && bm != "hires") bm = ""
+      if (!first) printf ","
+      first=0
+      printf "{\"pkg\":%s,\"target\":%s,\"frameMs\":%s,\"label\":%s,\"volPct\":%d,\"mbcMode\":%s,\"btMode\":%s,\"dapProfile\":%d}", jesc(pkg), jesc(tgt), fm, jesc(lbl), vp, jesc(mm), jesc(bm), dp
+    }
+    END { printf "]" }
+  ' "$APP_RULES"
 }
 
-set_kv() {
-  key="$1"
-  val="$2"
-  ensure_engine_conf
+b64_decode() {
+  if command -v base64 >/dev/null 2>&1; then base64 -d 2>/dev/null
+  elif command -v toybox >/dev/null 2>&1; then toybox base64 -d 2>/dev/null
+  elif command -v busybox >/dev/null 2>&1; then busybox base64 -d 2>/dev/null
+  else return 127; fi
+}
+
+validate_kv() {
+  local key="$1" val="$2"
+  case "$val" in *[!a-zA-Z0-9.:_-]*|'') echo "ERR invalid value"; return 1 ;; esac
 
   # 严格白名单与取值校验
   case "$key" in
@@ -457,12 +579,20 @@ set_kv() {
       echo "$val" | grep -Eq '^[0-9]+$' || { echo "ERR invalid percent"; return 1; }
       [ "$val" -ge 0 ] && [ "$val" -le 100 ] || { echo "ERR percent out of range"; return 1; } ;;
     bal_port|bal_land)
-      echo "$val" | grep -Eq '^-?[0-3](\.[0-9]+)?$' || { echo "ERR invalid balance"; return 1; } ;;
+      echo "$val" | grep -Eq '^-?([0-2](\.[0-9]+)?|3(\.0+)?)$' || { echo "ERR invalid balance"; return 1; } ;;
     preset)
       is_valid_preset_val "$val" || { echo "ERR invalid preset"; return 1; } ;;
+    hp_preset)
+      case "$val" in
+        hp_custom|custom) ;;
+        slot:*) is_valid_slot_id "${val#slot:}" || { echo "ERR invalid hp_preset"; return 1; } ;;
+        *) echo "ERR invalid hp_preset"; return 1 ;;
+      esac ;;
     drive)
       case "$val" in 0|1|2) ;; *) echo "ERR invalid drive"; return 1;; esac ;;
-    mbc|vol_adapt|asym|smooth_custom|app_auto|notify_status)
+    music_hp_mode)
+      case "$val" in spatial|direct|keep) ;; *) echo "ERR invalid music_hp_mode"; return 1 ;; esac ;;
+    music_recommend|music_keep_dolby|mbc|deesser|vol_adapt|asym|smooth_custom|app_auto|notify_status|speaker_dap_guard|dolby_per_bt|dolby_split_hp|dolby_scene_auto|bt_auto_restore|bt_smart_abr|hp_eq_on)
       case "$val" in 0|1) ;; *) echo "ERR invalid bool"; return 1;; esac ;;
     frame_ms)
       case "$val" in 10|20|40) ;; *) echo "ERR invalid frame_ms"; return 1;; esac ;;
@@ -472,25 +602,375 @@ set_kv() {
       echo "$val" | grep -Eq '^[0-9]+$' || { echo "ERR invalid hpf_hz"; return 1; }
       [ "$val" -eq 0 ] || { [ "$val" -ge 60 ] && [ "$val" -le 180 ]; } || { echo "ERR hpf_hz out of range"; return 1; } ;;
     bass_trim|mid_trim|treble_trim)
-      echo "$val" | grep -Eq '^-?[0-9]+(\.[0-9]+)?$' || { echo "ERR invalid trim"; return 1; } ;;
+      echo "$val" | grep -Eq '^-?([0-5](\.[0-9]+)?|6(\.0+)?)$' || { echo "ERR invalid trim"; return 1; } ;;
     limiter)
-      echo "$val" | grep -Eq '^(auto|off|-99|-?[0-9]+(\.[0-9]+)?)$' || { echo "ERR invalid limiter"; return 1; } ;;
+      echo "$val" | grep -Eq '^(auto|off|-99|0(\.0+)?|-(([0-9]|1[0-9]|2[0-3])(\.[0-9]+)?|24(\.0+)?))$' || { echo "ERR invalid limiter"; return 1; } ;;
     *)
       echo "ERR unknown key: $key"; return 1 ;;
   esac
 
+}
+
+# Validate the entire request before taking the lock. One rename publishes all changes.
+set_many() (
+  [ "$#" -gt 0 ] || { echo "ERR empty request"; exit 1; }
+  editing=0
+  explicit=0
+  has_hp_mode=0
+  keep_dolby_val=""
+  for kv in "$@"; do
+    case "$kv" in
+      music_recommend=*) explicit=1 ;;
+      music_hp_mode=*) has_hp_mode=1 ;;
+      music_keep_dolby=*) keep_dolby_val="${kv#*=}" ;;
+      notify_status=*|bt_auto_restore=*|bt_smart_abr=*|speaker_dap_guard=*|dolby_per_bt=*|dolby_split_hp=*|dolby_scene_auto=*) ;;
+      *) editing=1 ;;
+    esac
+    case "$kv" in *=*) ;; *) echo "ERR expected key=value"; exit 1 ;; esac
+    validate_kv "${kv%%=*}" "${kv#*=}" || exit 1
+  done
+  exec 9>"$D/engine.lock" || exit 1
+  flock -x 0 <&9 || { echo "ERR engine lock"; exit 1; }
+  [ ! -e "$EC" ] || [ -f "$EC" ] || { echo "ERR invalid engine.conf"; exit 1; }
+  ensure_engine_conf || exit 1
+  if [ "$has_hp_mode" = 0 ] && [ -n "$keep_dolby_val" ]; then
+    if [ "$keep_dolby_val" = 1 ]; then
+      set -- "$@" music_hp_mode=keep
+    elif grep -Eq '^[[:space:]]*music_hp_mode[[:space:]]*=[[:space:]]*keep[[:space:]]*$' "$EC"; then
+      set -- "$@" music_hp_mode=spatial
+    fi
+  fi
+  # Editing a base DSP control explicitly leaves the temporary recommendation.
+  if [ "$editing" = 1 ] && [ "$explicit" = 0 ] && grep -Eq '^[[:space:]]*music_recommend[[:space:]]*=[[:space:]]*1[[:space:]]*$' "$EC"; then
+    set -- "$@" music_recommend=0
+  fi
   tmp="$EC.tmp.$$"
-  awk -v k="$key" -v v="$val" '
-    BEGIN { found=0 }
-    $0 ~ "^[[:space:]]*" k "[[:space:]]*=" {
-      print k "=" v
-      found=1
+  trap 'rm -f "$tmp"' EXIT
+  awk -v changes="$*" '
+    BEGIN {
+      n=split(changes,items," ")
+      for (i=1;i<=n;i++) {
+        split(items[i],pair,"=")
+        if (!(pair[1] in values)) keys[++count]=pair[1]
+        values[pair[1]]=pair[2]
+      }
+    }
+    {
+      k=$0; sub(/=.*/, "", k); gsub(/^[[:space:]]+|[[:space:]]+$/, "", k)
+      if (index($0,"=") && (k in values)) {
+        if (!(k in seen)) print k "=" values[k]
+        seen[k]=1
+      } else print
+    }
+    END { for (i=1;i<=count;i++) if (!(keys[i] in seen)) print keys[i] "=" values[keys[i]] }
+  ' "$EC" > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$EC" || {
+    echo "ERR writing engine.conf"; exit 1
+  }
+  for kv in "$@"; do echo "OK $kv"; done
+)
+
+set_kv() {
+  set_many "$1=$2"
+}
+
+print_conflicts_json() {
+  my_pids=" $(eq_pids | tr '\n' ' ') "
+  raw_pids=$(dumpsys -t 3 media.audio_flinger 2>/dev/null | awk '
+    BEGIN { in_s0 = 0; want_state = 0; enabled = 0; is_conflict_fx = 0; in_clients = 0 }
+    /effects for session 0$/ {
+      in_s0 = 1; want_state = 0; enabled = 0; is_conflict_fx = 0; in_clients = 0; next
+    }
+    /effects for session / || /Effect Chains/ || /Local log:/ {
+      in_s0 = 0; want_state = 0; enabled = 0; is_conflict_fx = 0; in_clients = 0; next
+    }
+    !in_s0 { next }
+    /Effect ID [0-9]+:/ {
+      want_state = 0; enabled = 0; is_conflict_fx = 0; in_clients = 0; next
+    }
+    /Session State Registered Internal Enabled Suspended/ {
+      want_state = 6; next
+    }
+    /Session State Registered Enabled Suspended/ {
+      want_state = 5; next
+    }
+    want_state > 0 {
+      if (want_state == 6) {
+        enabled = ($2 + 0 == 3 && $3 == "y" && $5 == "y" && $6 == "n") ? 1 : 0
+      } else {
+        enabled = ($2 + 0 == 3 && $3 == "y" && $4 == "y" && $5 == "n") ? 1 : 0
+      }
+      want_state = 0
       next
     }
-    { print }
-    END { if (!found) print k "=" v }
-  ' "$EC" > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$EC"
-  echo "OK $key=$val"
+    /- name:/ {
+      if ($0 ~ /DynamicsProcessing|Equalizer|BassBoost|Virtualizer|LoudnessEnhancer|ViPER|JamesDSP|GraphicEQ|Wavelet/) {
+        is_conflict_fx = 1
+      }
+      next
+    }
+    /Pid Priority Ctrl/ {
+      in_clients = (enabled && is_conflict_fx) ? 1 : 0
+      next
+    }
+    in_clients {
+      if ($1 ~ /^[0-9]+$/) {
+        if ($1 + 0 > 1) print $1
+      } else {
+        in_clients = 0
+      }
+    }
+  ' | sort -u)
+
+  first=1
+  printf '['
+  for p in $raw_pids; do
+    case "$my_pids" in
+      *" $p "*) continue ;;
+    esac
+    [ -r "/proc/$p/cmdline" ] || continue
+    cmd=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | awk '{print $1}')
+    [ -n "$cmd" ] || continue
+    case "$cmd" in
+      *audioserver*|*android.hardware*|*system_server*|*media.swcodec*|*com.oplus*|*com.dolby*|*org.lunaris.dolby*|*vendor.dolby*|*app_process*)
+        continue ;;
+    esac
+    [ "$first" -eq 0 ] && printf ','
+    first=0
+    json_escape_str "$cmd"
+  done
+  printf ']'
+}
+
+dolby_stack_root() {
+  if [ -f "$MODDIR/hrir.sh" ] || [ -f "$MODDIR/dolby.conf" ]; then
+    echo "$MODDIR"
+  elif [ -d "/data/adb/modules/dolby_pjz110_fix" ] && [ ! -e "/data/adb/modules/dolby_pjz110_fix/disable" ]; then
+    echo "/data/adb/modules/dolby_pjz110_fix"
+  else
+    echo ""
+  fi
+}
+
+dolby_stack_conf() {
+  local root
+  root=$(dolby_stack_root)
+  if [ "$root" = "$MODDIR" ]; then
+    echo "$D/dolby_stack.conf"
+  elif [ -n "$root" ] && [ -f "$root/config.conf" ]; then
+    echo "$root/config.conf"
+  else
+    echo "$D/dolby_stack.conf"
+  fi
+}
+
+read_stack_kv() {
+  local f="$1" k="$2" def="$3" v=""
+  if [ -f "$f" ]; then
+    v=$(sed -n "s/^${k}=\\([0-9][0-9]*\\).*/\\1/p" "$f" 2>/dev/null | tail -n 1)
+  fi
+  [ -n "$v" ] && echo "$v" || echo "$def"
+}
+
+write_stack_kv() (
+  local f="$1" k="$2" v="$3" tmp
+  mkdir -p "${f%/*}" || exit 1
+  exec 6>"${f%/*}/dolby_stack.lock" || exit 1
+  flock -x 0 <&6 || exit 1
+  tmp="${f}.tmp.$$"
+  if [ -f "$f" ] && grep -q "^${k}=" "$f" 2>/dev/null; then
+    awk -v key="$k" -v val="$v" '
+      $0 ~ ("^" key "=") { print key "=" val; next }
+      { print }
+    ' "$f" > "$tmp"
+  else
+    [ -f "$f" ] && cat "$f" > "$tmp" || : > "$tmp"
+    printf '%s=%s\n' "$k" "$v" >> "$tmp"
+  fi
+  chmod 644 "$tmp" && mv -f "$tmp" "$f" || { rm -f "$tmp"; exit 1; }
+)
+
+# One spatializer at a time. Replace only the module-owned NoMount source.
+reload_hrir() (
+  exec 8>"$D/.renderer.lock" || exit 1
+  flock -n 0 <&8 || { echo "ERR 渲染器忙"; exit 1; }
+  hal=$(pidof audiohalservice.qti)
+  grep -qF libOplusSpatializerAidl_DKY.so "/proc/$hal/maps" &&
+    grep -q '"atmosRenderer": false' "$STATUS" &&
+    grep -q '"spatEnabled": true' "$STATUS" &&
+    grep -q '"externalRoute": true' "$STATUS" &&
+    grep -q '"musicDolbyManaged": false' "$STATUS" &&
+    grep -q '"audioMode": 0' "$STATUS" ||
+    { echo "ERR 请先开启系统空间音频并连接耳机，退出音乐托管和通话"; exit 1; }
+  "$MODDIR/hrir.sh" verify >/dev/null || { echo "ERR 音乐或电影头模校验失败"; exit 1; }
+  "$MODDIR/bin/spkeq" route-check | grep -q '"dap":"idle"' || { echo "ERR 请暂停播放"; exit 1; }
+  trap '"$MODDIR/bin/spkeq" dolby spatializer_on 1 >/dev/null' EXIT
+  "$MODDIR/bin/spkeq" dolby spatializer_on 0 >/dev/null || { echo "ERR 无法暂停空间音频"; exit 1; }
+  sleep 1
+  since=$(date +%s.%3N)
+  "$MODDIR/bin/spkeq" dolby spatializer_on 1 >/dev/null || { echo "ERR 请检查系统空间音频开关"; exit 1; }
+  trap - EXIT
+  sleep 1
+  [ "$hal" = "$(pidof audiohalservice.qti)" ] &&
+    logcat -d -v epoch -T "$since" -s OplusSpatEffect_AIDL:D 2>/dev/null |
+    awk -v pid="$hal" -v start="$since" '$1+0>=start && $2==pid && /oplus_algo_spat_roommodel_set ret 0, valid_size 429420/ {ok=1} END {exit !ok}' &&
+    "$MODDIR/hrir.sh" verify >/dev/null ||
+    { echo "ERR 空间音频已恢复，未确认模型加载，请重连耳机"; exit 1; }
+  echo "OK hrir reloaded"
+)
+
+switch_renderer() (
+  case "$1" in dolby) lib=libswspatializeraidl.so ;; oplus) lib=libOplusSpatializerAidl_DKY.so ;; *) exit 1 ;; esac
+  preinit=$(cat "$MODDIR/preinit-path" 2>/dev/null)
+  case "$preinit" in
+    /metadata/vold/ksu/spk_eq_master|/metadata/watchdog/ksu/spk_eq_master|/metadata/ksu/spk_eq_master)
+      [ ! -f "$preinit/boot_try" ] || { echo "ERR 开机稳定性检查中，请等待约 1 分钟后再切换渲染器"; exit 1; } ;;
+  esac
+  xml=/odm/etc/audio_effects_config.xml
+  target=$(readlink -f "$MODDIR/system$xml")
+  nm=/data/adb/modules/nomount/bin/nm
+  "$nm" rule list | grep -qF "$xml -> $target" || { echo "ERR NoMount"; exit 1; }
+  remap() {
+    "$nm" rule del "$xml" >/dev/null 2>&1 || :
+    "$nm" rule add "$xml" "$target" >/dev/null && cmp -s "$target" "$xml"
+  }
+  src="$MODDIR/bin/$1.xml"
+  lock="$D/.renderer.lock"
+  rt_mark="$MODDIR/.runtime/renderer_restart"
+  exec 8>"$lock" || exit 1
+  flock -n 0 <&8 || { echo "ERR renderer busy"; exit 1; }
+  trap 'rm -f "$target.new" "$target.prev" "$rt_mark"' EXIT
+  cmp -s "$target" "$xml" && [ "$(stat -c %s "$src")" = "$(stat -c %s "$target")" ] &&
+    grep -qF "$lib" "$src" || { echo "ERR renderer config"; exit 1; }
+  pid=$(pidof audiohalservice.qti)
+  if cmp -s "$target" "$src" && grep -qF "$lib" "/proc/$pid/maps"; then echo "OK renderer=$1"; exit 0; fi
+  label=$(awk '$2=="/odm/etc/audio_effects_config.xml"{print $4}' "$MODDIR/files.tsv")
+  cp "$src" "$target.new" && chmod 644 "$target.new" && chcon "$label" "$target.new" &&
+    ln -f "$target" "$target.prev" && mv -f "$target.new" "$target" || exit 1
+  mkdir -p "$MODDIR/.runtime" && : > "$rt_mark"
+  # The monitor binds to a specific HAL pid and selects a renderer-specific log tag at startup.
+  monitor_enabled=$(read_stack_kv "$(dolby_stack_conf)" FIX_SPAT 1)
+  refresh_monitor() {
+    # A pending FIX_SPAT=0 causes spat.sh to publish zero and exit normally.
+    if [ "$monitor_enabled" = 0 ] && [ "$(getprop init.svc.mio-dolby-spat)" = stopped ]; then
+      return 0
+    fi
+    old_monitor=$(getprop init.svc_debug_pid.mio-dolby-spat)
+    setprop ctl.restart mio-dolby-spat || return 1
+    for tick in 1 2 3 4; do
+      sleep 1
+      if [ "$monitor_enabled" = 0 ]; then
+        [ "$(getprop init.svc.mio-dolby-spat)" = stopped ] && return 0
+        continue
+      fi
+      current_monitor=$(getprop init.svc_debug_pid.mio-dolby-spat)
+      if [ -n "$current_monitor" ] && [ "$old_monitor" != "$current_monitor" ] &&
+         [ "$(getprop init.svc.mio-dolby-spat)" = running ]; then
+        sleep 1
+        [ "$current_monitor" = "$(getprop init.svc_debug_pid.mio-dolby-spat)" ] && return 0
+      fi
+    done
+    return 1
+  }
+  if remap && setprop ctl.restart vendor.audio-hal-aidl; then
+    for i in 1 2 3 4 5 6 7 8; do
+      sleep 1
+      next=$(pidof audiohalservice.qti)
+      if [ -n "$next" ] && [ "$next" != "$pid" ] && grep -qF "$lib" "/proc/$next/maps" 2>/dev/null; then
+        sleep 2
+        [ "$(pidof audiohalservice.qti)" = "$next" ] || break
+        refresh_monitor || break
+        [ "$(pidof audiohalservice.qti)" = "$next" ] || break
+        echo "OK renderer=$1"; exit 0
+      fi
+    done
+  fi
+  mv -f "$target.prev" "$target"
+  remap || { echo "ERR restore NoMount"; exit 1; }
+  setprop ctl.restart vendor.audio-hal-aidl
+  sleep 4
+  refresh_monitor || echo "ERR 请检查空间音频监听服务"
+  echo "ERR renderer load failed, restored previous XML"; exit 1
+)
+
+print_dolby_stack_json() {
+  local root conf mode="none"
+  root=$(dolby_stack_root)
+  conf=$(dolby_stack_conf)
+  if [ "$root" = "$MODDIR" ]; then
+    mode="integrated"
+  elif [ -n "$root" ]; then
+    mode="external"
+  fi
+  local ac4_mc ac4_ims ac4_tune hrir atmos_game fix_ac3 fix_spat freeze_oplus
+  ac4_mc=$(read_stack_kv "$conf" AC4_MC 1)
+  ac4_ims=$(read_stack_kv "$conf" AC4_IMS 0)
+  ac4_tune=$(read_stack_kv "$conf" AC4_TUNE 2)
+  hrir=$(read_stack_kv "$conf" HRIR 2)
+  atmos_game=$(read_stack_kv "$conf" ATMOS_GAME 3)
+  fix_ac3=$(read_stack_kv "$conf" FIX_AC3 1)
+  local stereo_dap
+  stereo_dap=$(read_stack_kv "$conf" STEREO_DAP 0)
+  [ "$stereo_dap" = 1 ] || stereo_dap=0
+  fix_spat=$(read_stack_kv "$conf" FIX_SPAT 1)
+  freeze_oplus=$(read_stack_kv "$conf" FREEZE_OPLUS 0)
+
+  local live_ims live_tune live_spat hrir_live=null ag_live=null
+  live_ims=$(getprop debug.mio.dolby.ac4ims 2>/dev/null)
+  case "$live_ims" in 0|1) ;; *) live_ims=null ;; esac
+  live_tune=$(getprop debug.mio.dolby.ac4tune 2>/dev/null)
+  case "$live_tune" in [0-3]) ;; *) live_tune=null ;; esac
+  local live_mc=$(getprop debug.mio.dolby.ac4mc 2>/dev/null)
+  case "$live_mc" in 12) live_mc=1 ;; 0|'') live_mc=0 ;; *) live_mc=null ;; esac
+  local decoder_spat=$(getprop debug.mio.dolby.spat 2>/dev/null)
+  case "$decoder_spat" in 0|1|2|3) ;; *) decoder_spat=null ;; esac
+  live_spat=$decoder_spat
+  case "$live_spat" in 0|1|2|3) ;; *) live_spat=0 ;; esac
+
+  if [ -n "$root" ] && [ -x "$root/hrir.sh" ]; then
+    hrir_out=$("$root/hrir.sh" status 2>/dev/null)
+    set -- $hrir_out
+    if [ "$1" = "hrircfg" ]; then
+      case "$3" in 0|1|2|3) hrir_live="$3" ;; esac
+    fi
+  fi
+  if [ -n "$root" ] && [ -x "$root/atmosgame.sh" ]; then
+    ag_out=$("$root/atmosgame.sh" status 2>/dev/null)
+    set -- $ag_out
+    if [ "$1" = "atmosgame" ]; then
+      case "$3" in 0|1|2|3) ag_live="$3" ;; esac
+    fi
+  fi
+
+  local health=unknown preinit monitor=false render
+  if [ "$mode" = integrated ]; then
+    preinit=$(cat "$MODDIR/preinit-path" 2>/dev/null)
+    case "$preinit" in
+      /metadata/vold/ksu/spk_eq_master|/metadata/watchdog/ksu/spk_eq_master|/metadata/ksu/spk_eq_master)
+        if [ -f "$preinit/blocked" ]; then health=blocked
+        elif [ "$(cat "$preinit/bound" 2>/dev/null)" != "$(cat /proc/sys/kernel/random/boot_id)" ]; then health=inactive
+        elif [ -f "$preinit/boot_try" ]; then health=checking
+        else health=ready; fi ;;
+    esac
+    if [ "$(getprop init.svc.mio-dolby-spat)" = running ]; then
+      monitor=true
+      render=$(getprop debug.mio.dolby.render)
+      case "$render" in 0|1|2|3) live_spat=$render ;; esac
+    else live_spat=0; fi
+  fi
+  local ext_conflict="false"
+  if [ "$mode" = "integrated" ] && [ -d "/data/adb/modules/dolby_pjz110_fix" ] && [ ! -e "/data/adb/modules/dolby_pjz110_fix/disable" ]; then
+    ext_conflict="true"
+  fi
+
+  local backend_key
+  backend_key=$(cut -d: -f1 "$MODDIR/backend" 2>/dev/null)
+  case "$backend_key" in
+    nomount|magic-mount-rs|magic-mount|hybrid-mount|overlayfs) ;;
+    '') [ -d /data/adb/modules/nomount ] && backend_key=nomount || backend_key=unknown ;;
+    *) backend_key=unknown ;;
+  esac
+  printf '{"mountBackend":"%s","mode":"%s","extConflict":%s,"ac4Mc":%s,"ac4Ims":%s,"ac4Tune":%s,"hrir":%s,"hrirLive":%s,"atmosGame":%s,"atmosGameLive":%s,"spatState":%s,"fixAc3":%s,"stereoDap":%s,"fixSpat":%s,"freezeOplus":%s,"ac4DecoderSpat":%s,"ac4McLive":%s,"ac4ImsLive":%s,"ac4TuneLive":%s,"bootHealth":"%s","spatMonitor":%s}' \
+    "$backend_key" "$mode" "$ext_conflict" "$ac4_mc" "$ac4_ims" "$ac4_tune" "$hrir" "$hrir_live" "$atmos_game" "$ag_live" "$live_spat" "$fix_ac3" "$stereo_dap" "$fix_spat" "$freeze_oplus" "$decoder_spat" "$live_mc" "$live_ims" "$live_tune" "$health" "$monitor"
 }
 
 cmd_get() {
@@ -508,7 +988,9 @@ cmd_get() {
   printf '  "pids": "%s",\n' "$(echo "$pids" | tr '\n' ' ' | sed 's/ *$//')"
   printf '  "masterOff": %s,\n' "$off"
   printf '  "allDevices": %s,\n' "$alldev"
-  printf '  "modDir": "%s",\n' "$MODDIR"
+  printf '  "modDir": '
+  json_escape_str "$MODDIR"
+  printf ',\n'
   if [ -s "$STATUS" ]; then
     printf '  "status": '
     cat "$STATUS"
@@ -520,18 +1002,24 @@ cmd_get() {
   json_escape_file "$EC"
   printf ',\n  "customConf": '
   json_escape_file "$CONF"
+  printf ',\n  "hpConf": '
+  json_escape_file "$HP_CONF"
   printf ',\n  "customMbc": '
   json_escape_file "$MBC"
   printf ',\n  "slots": '
   print_slots_json
   printf ',\n  "appRules": '
   print_app_rules_json
+  printf ',\n  "conflicts": '
+  print_conflicts_json
+  printf ',\n  "dolbyStack": '
+  print_dolby_stack_json
   printf ',\n  "logs": '
   if [ -f "$LOG" ]; then
     tail -n 30 "$LOG" | awk '
       BEGIN { ORS=""; printf "\"" }
       {
-        gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); gsub(/\r/, ""); gsub(/\t/, "\\t")
+        gsub(/\\/, "&&"); gsub(/"/, "\\\""); gsub(/\r/, ""); gsub(/\t/, "\\t"); gsub(/[\001-\010\013\014\016-\037]/, "")
         if (NR > 1) printf "\\n"
         printf "%s", $0
       }
@@ -550,6 +1038,178 @@ case "$cmd" in
   get)
     cmd_get
     ;;
+  pose-check)
+    [ "$(getprop ro.product.model)" = PJZ110 ] && [ "$(getprop ro.build.version.sdk)" = 37 ] || exit 2
+    if [ -x /data/adb/ksu/bin/busybox ]; then
+      /data/adb/ksu/bin/busybox timeout 10 env LD_LIBRARY_PATH=/system/lib64:/vendor/lib64:/vendor/lib64/soundfx:/odm/lib64 "$MODDIR/bin/spatial-response" dolby track || exit $?
+    else
+      timeout 10 env LD_LIBRARY_PATH=/system/lib64:/vendor/lib64:/vendor/lib64/soundfx:/odm/lib64 "$MODDIR/bin/spatial-response" dolby track || exit $?
+    fi
+    ;;
+  route-check)
+    route_json=$(dumpsys -t 3 media.audio_flinger 2>/dev/null | awk -f "$MODDIR/bin/route.awk") || exit 1
+    # Only report activity if the same HAL thread advances between reads.
+    case "$route_json" in
+      *'"vqe":1'*)
+        vqe_progress=null
+        hal=$(pidof audiohalservice.qti)
+        if [ -n "$hal" ]; then
+          for name in /proc/"$hal"/task/*/comm; do
+            read -r first <"$name" 2>/dev/null || continue
+            case "$first" in VQE:????????) ;; *) continue ;; esac
+            sleep 0.55
+            read -r second <"$name" 2>/dev/null || break
+            case "$second" in VQE:????????)
+              if [ "$first" != "$second" ]; then vqe_progress=1; else vqe_progress=0; fi ;;
+            esac
+            break
+          done
+        fi
+        route_json="${route_json%\}},\"vqeProgress\":$vqe_progress}"
+        ;;
+    esac
+    # The game mixer extension runs inside the HAL, outside the normal effect chains.
+    case "$route_json" in
+      *'"game512":1'*)
+        since=$(($(date +%s)-4))
+        game_recent=0
+        if logcat -d -v epoch -T "$since.000" -s DlbGameDap2Process:D 2>/dev/null |
+          awk -v since="$since" '$1+0>=since && /DlbGameDap2Process: process[(][)] called .*input channel mask 0x[Cc]003[Ff] / {seen=1} END {exit !seen}'; then
+          game_recent=1
+        fi
+        route_json="${route_json%\}},\"gameProcessRecent\":$game_recent}"
+        ;;
+    esac
+    printf '%s\n' "$route_json"
+    ;;
+  dolby-stack)
+    sub="$1"; shift 2>/dev/null || true
+    case "$sub" in
+      get|status|'')
+        print_dolby_stack_json
+        printf '\n'
+        ;;
+      set)
+        [ $# -ge 2 ] || { echo "Usage: spkeq dolby-stack set <key> <val>"; exit 1; }
+        sk="$1"; sv="$2"
+        conf=$(dolby_stack_conf)
+        root=$(dolby_stack_root)
+        case "$sk" in
+          renderer|hrir|hrir_reload|atmos_game)
+            backend=$(cat "$MODDIR/backend" 2>/dev/null)
+            if [ -z "$backend" ] && [ ! -f "$MODDIR/backend" ]; then
+              if [ -d /data/adb/modules/nomount ] || [ ! -d /data/adb/modules ]; then backend=nomount; fi
+            fi
+            case "$backend" in
+              nomount) ;;
+              magic-mount:*|magic-mount-rs:*|hybrid-mount:*|overlayfs:*)
+                case "$backend" in overlayfs:*) echo "ERR 当前为镜像挂载，请使用预先配置的安装包"; exit 1;; esac
+                exec 8>"$D/.renderer.lock" || exit 1
+                flock -n 0 <&8 || { echo "ERR busy"; exit 1; }
+                case "$sk:$sv" in
+                  renderer:dolby|renderer:oplus)
+                    mkdir -p "$MODDIR/.runtime" && echo "$sv" > "$MODDIR/.runtime/renderer.tmp" &&
+                      mv -f "$MODDIR/.runtime/renderer.tmp" "$MODDIR/.runtime/renderer" || exit 1 ;;
+                  hrir:[0-3]) write_stack_kv "$conf" HRIR "$sv" || exit 1 ;;
+                  atmos_game:[0-3]) write_stack_kv "$conf" ATMOS_GAME "$sv" || exit 1 ;;
+                  *) echo "ERR 请重启应用挂载设置，或检查参数"; exit 1 ;;
+                esac
+                echo "OK pending-reboot $sk=$sv"
+                exit 0 ;;
+              *) echo "ERR 元模块信息缺失"; exit 1 ;;
+            esac ;;
+        esac
+        case "$sk" in
+          renderer) switch_renderer "$sv" || exit 1 ;;
+          ac4_ims)
+            case "$sv" in 0|1) ;; *) echo "ERR ac4_ims 0|1"; exit 1 ;; esac
+            write_stack_kv "$conf" AC4_IMS "$sv" || { echo "ERR config write"; exit 1; }
+            setprop debug.mio.dolby.ac4ims "$sv" && [ "$(getprop debug.mio.dolby.ac4ims)" = "$sv" ] || { echo "ERR saved, property not applied"; exit 1; }
+            echo "OK ac4_ims=$sv"
+            ;;
+          ac4_tune)
+            case "$sv" in 0|1|2|3) ;; *) echo "ERR ac4_tune 0..3"; exit 1 ;; esac
+            write_stack_kv "$conf" AC4_TUNE "$sv" || { echo "ERR config write"; exit 1; }
+            setprop debug.mio.dolby.ac4tune "$sv" && [ "$(getprop debug.mio.dolby.ac4tune)" = "$sv" ] || { echo "ERR saved, property not applied"; exit 1; }
+            echo "OK ac4_tune=$sv"
+            ;;
+          hrir_reload)
+            [ "$sv" = 1 ] || { echo "ERR hrir_reload 1"; exit 1; }
+            reload_hrir || exit 1 ;;
+          hrir)
+            exec 8>"$D/.renderer.lock" || exit 1
+            flock -n 0 <&8 || { echo "ERR 渲染器忙"; exit 1; }
+            case "$sv" in 0|1|2|3) ;; *) echo "ERR hrir 0..3"; exit 1 ;; esac
+            if [ -n "$root" ] && [ -x "$root/hrir.sh" ]; then
+              old=$(read_stack_kv "$conf" HRIR 2)
+              out=$("$root/hrir.sh" "$sv" 2>&1) && write_stack_kv "$conf" HRIR "$sv" || {
+                "$root/hrir.sh" "$old" >/dev/null 2>&1 || echo "ERR HRIR rollback"
+                echo "ERR HRIR $out"; exit 1
+              }
+              echo "OK hrir=$sv ($out)"
+            else
+              echo "ERR HRIR unavailable"; exit 1
+            fi
+            ;;
+          atmos_game)
+            case "$sv" in 0|1|2|3) ;; *) echo "ERR atmos_game 0..3"; exit 1 ;; esac
+            write_stack_kv "$conf" ATMOS_GAME "$sv" || { echo "ERR config write"; exit 1; }
+            echo "OK atmos_game=$sv (reboot required)"
+            ;;
+          ac4_mc)
+            case "$sv" in 0|1) ;; *) echo "ERR ac4_mc 0|1"; exit 1 ;; esac
+            # Only change the integrated decoder. Never force an output layout.
+            [ "$root" = "$MODDIR" ] || { echo "ERR integrated decoder required"; exit 1; }
+            exec 8>"$D/.ac4.lock" || exit 1
+            flock -x 0 <&8 || exit 1
+            mc=0
+            if [ "$sv" = 1 ]; then
+              [ "$(read_stack_kv "$conf" FIX_SPAT 1)" = 1 ] &&
+                [ "$(getprop init.svc.mio-dolby-spat)" = running ] ||
+                { echo "ERR 请先打开空间音频协同并重启手机"; exit 1; }
+              mc=12
+            fi
+            prev=$(getprop debug.mio.dolby.ac4mc)
+            setprop debug.mio.dolby.ac4mc "$mc" &&
+              [ "$(getprop debug.mio.dolby.ac4mc)" = "$mc" ] &&
+              write_stack_kv "$conf" AC4_MC "$sv" || {
+                setprop debug.mio.dolby.ac4mc "$prev" || echo "ERR AC4 rollback"
+                echo "ERR AC4 update failed"; exit 1
+              }
+            echo "OK ac4_mc=$sv"
+            ;;
+          fix_ac3)
+            case "$sv" in 0|1) ;; *) echo "ERR fix_ac3 0|1"; exit 1 ;; esac
+            write_stack_kv "$conf" FIX_AC3 "$sv" || { echo "ERR config write"; exit 1; }
+            echo "OK fix_ac3=$sv (reboot required)"
+            ;;
+          stereo_dap)
+            case "$sv" in 0|1) ;; *) echo "ERR stereo_dap 0|1"; exit 1 ;; esac
+            write_stack_kv "$conf" STEREO_DAP "$sv" || { echo "ERR config write"; exit 1; }
+            echo "OK stereo_dap=$sv"
+            ;;
+          fix_spat)
+            case "$sv" in 0|1) ;; *) echo "ERR fix_spat 0|1"; exit 1 ;; esac
+            write_stack_kv "$conf" FIX_SPAT "$sv" || { echo "ERR config write"; exit 1; }
+            echo "OK fix_spat=$sv (reboot required)"
+            ;;
+          freeze_oplus)
+            case "$sv" in 0|1) ;; *) echo "ERR freeze_oplus 0|1"; exit 1 ;; esac
+            write_stack_kv "$conf" FREEZE_OPLUS "$sv" || { echo "ERR config write"; exit 1; }
+            echo "OK freeze_oplus=$sv (reboot required)"
+            ;;
+          *)
+            echo "ERR unknown dolby-stack key: $sk"; exit 1 ;;
+        esac
+        ;;
+      *)
+        echo "Usage: spkeq dolby-stack <get|set K V>"; exit 1 ;;
+    esac
+    ;;
+  conflicts)
+    print_conflicts_json
+    printf '\n'
+    ;;
   status)
     if [ -s "$STATUS" ]; then cat "$STATUS"; else echo '{"running":false}'; fi
     ;;
@@ -558,19 +1218,21 @@ case "$cmd" in
     set_kv "$1" "$2"
     ;;
   set-multi)
-    # 批量设置: spkeq set-multi k1=v1 k2=v2 ...
-    for kv in "$@"; do
-      k="${kv%%=*}"
-      v="${kv#*=}"
-      set_kv "$k" "$v" || exit 1
-    done
+    set_many "$@" || exit 1
+    ;;
+  music)
+    case "$1" in
+      on|1) set_kv music_recommend 1 ;;
+      off|0) set_kv music_recommend 0 ;;
+      *) echo "Usage: spkeq music on|off"; exit 1 ;;
+    esac
     ;;
   preset)
-    [ -n "$1" ] || { echo "Usage: spkeq preset <k1_evo|bass|balanced|punch|vocal|custom|slot:sN>"; exit 1; }
+    [ -n "$1" ] || { echo "Usage: spkeq preset <k1_evo|bass|balanced|punch|airy|vocal|custom|slot:sN>"; exit 1; }
     set_kv preset "$1"
     ;;
   slot-create)
-    cmd_slot_create "$1" "$2" || exit 1
+    cmd_slot_create "$1" "$2" "$3" || exit 1
     ;;
   slot-rename)
     [ $# -ge 2 ] || { echo "Usage: spkeq slot-rename <id> <name_b64>"; exit 1; }
@@ -585,8 +1247,8 @@ case "$cmd" in
     cmd_slot_delete "$1" || exit 1
     ;;
   app-set)
-    [ $# -ge 3 ] || { echo "Usage: spkeq app-set <pkg> <target> <frameMs> [label_b64] [volPct] [mbcMode]"; exit 1; }
-    cmd_app_set "$1" "$2" "$3" "$4" "$5" "$6" || exit 1
+    [ $# -ge 3 ] || { echo "Usage: spkeq app-set <pkg> <target> <frameMs> [label_b64] [volPct] [mbcMode] [btMode] [dapProfile]"; exit 1; }
+    cmd_app_set "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" || exit 1
     ;;
   app-del)
     [ -n "$1" ] || { echo "Usage: spkeq app-del <pkg>"; exit 1; }
@@ -601,19 +1263,32 @@ case "$cmd" in
   set-conf-b64)
     [ -n "$1" ] || { echo "ERR empty payload"; exit 1; }
     tmp="$CONF.tmp.$$"
-    printf '%s' "$1" | base64 -d > "$tmp" 2>/dev/null || { rm -f "$tmp"; echo "ERR base64 decode"; exit 1; }
-    chmod 644 "$tmp" && mv -f "$tmp" "$CONF"
+    printf '%s' "$1" | b64_decode > "$tmp" || { rm -f "$tmp"; echo "ERR base64 decode"; exit 1; }
+    chmod 644 "$tmp" && mv -f "$tmp" "$CONF" || { rm -f "$tmp"; echo "ERR write conf"; exit 1; }
     echo "OK conf updated"
+    clear_music_rec_if_active
+    ;;
+  set-hp-conf-b64)
+    tmp="$HP_CONF.tmp.$$"
+    if [ -z "$1" ]; then
+      : > "$tmp"
+    else
+      printf '%s' "$1" | b64_decode > "$tmp" || { rm -f "$tmp"; echo "ERR base64 decode"; exit 1; }
+    fi
+    chmod 644 "$tmp" && mv -f "$tmp" "$HP_CONF" || { rm -f "$tmp"; echo "ERR write hp conf"; exit 1; }
+    echo "OK hp conf updated"
+    clear_music_rec_if_active
     ;;
   set-mbc-b64)
     tmp="$MBC.tmp.$$"
     if [ -z "$1" ]; then
       : > "$tmp"
     else
-      printf '%s' "$1" | base64 -d > "$tmp" 2>/dev/null || { rm -f "$tmp"; echo "ERR base64 decode"; exit 1; }
+      printf '%s' "$1" | b64_decode > "$tmp" || { rm -f "$tmp"; echo "ERR base64 decode"; exit 1; }
     fi
-    chmod 644 "$tmp" && mv -f "$tmp" "$MBC"
+    chmod 644 "$tmp" && mv -f "$tmp" "$MBC" || { rm -f "$tmp"; echo "ERR write mbc"; exit 1; }
     echo "OK mbc updated"
+    clear_music_rec_if_active
     ;;
   toggle)
     if [ -f "$OFF" ]; then
@@ -641,23 +1316,136 @@ case "$cmd" in
     if [ "$1" = "1" ] || [ "$1" = "on" ]; then
       : > "$ALLDEV"
       echo "OK all_devices=1"
+      clear_music_rec_if_active
     else
       rm -f "$ALLDEV"
       echo "OK all_devices=0"
     fi
     ;;
+  dolby)
+    [ $# -ge 1 ] || { echo "Usage: spkeq dolby <key> [val]"; exit 1; }
+    dk="$1"
+    dv="$2"
+    case "$dk" in
+      on|de_on|vl_on|sv_on|hv_on|be_on|vb_on|geq_on|rr_on|gamedap_on|night_mode|voice_mode|vqe_on|podcast_mode|spatializer_on|head_tracking)
+        case "$dv" in 0|1|true|false|on|off) ;; *) echo "ERR invalid bool"; exit 1 ;; esac ;;
+      profile)
+        case "$dv" in 0|1|2|3|4|5|6|7) ;; *) echo "ERR invalid profile (0..7)"; exit 1 ;; esac ;;
+      ieq)
+        case "$dv" in 0|1|2|3) ;; *) echo "ERR invalid ieq"; exit 1 ;; esac ;;
+      de_amt|de_duck|ieq_amt)
+        echo "$dv" | grep -Eq '^[0-9]+$' && [ "$dv" -ge 0 ] && [ "$dv" -le 16 ] || { echo "ERR range 0..16"; exit 1; } ;;
+      vl_amt|rr_amt)
+        echo "$dv" | grep -Eq '^[0-9]+$' && [ "$dv" -ge 0 ] && [ "$dv" -le 10 ] || { echo "ERR range 0..10"; exit 1; } ;;
+      vl_in_target|vl_out_target)
+        echo "$dv" | grep -Eq '^-?[0-9]+$' && [ "$dv" -ge -640 ] && [ "$dv" -le 0 ] || { echo "ERR range -640..0"; exit 1; } ;;
+      vssd)
+        echo "$dv" | grep -Eq '^[0-9]+$' && [ "$dv" -ge 4 ] && [ "$dv" -le 160 ] || { echo "ERR range 4..160"; exit 1; } ;;
+      geq_flat|synergy_align|recenter_spatializer|vl_tune)
+        dv=1 ;;
+      geq_gains)
+        echo "$dv" | grep -Eq '^-?[0-9]+(,-?[0-9]+){19}$' || { echo "ERR geq_gains expects 20 ints (-576..576)"; exit 1; }
+        printf '%s\n' "$dv" | awk -F, 'NR!=1 || NF!=20 {exit 1} {for(i=1;i<=20;i++)if($i < -576 || $i > 576)exit 1}' || { echo "ERR GEQ range -576..576"; exit 1; } ;;
+      scene_preset)
+        case "$dv" in hp_direct|hp_spatial|hp_cinema|hp_game|hp_commute|spk_music|spk_movie|spk_dialog) ;; *) echo "ERR invalid scene_preset"; exit 1 ;; esac ;;
+      reset)
+        case "$dv" in ''|[0-7]) ;; *) echo "ERR invalid profile"; exit 1 ;; esac
+        ;;
+      *) echo "ERR unknown dolby key: $dk"; exit 1 ;;
+    esac
+    # A private, atomically published request per caller. No shared append/delete window.
+    q="$D/dolby_queue"
+    umask 077
+    mkdir -p "$q" || exit 1
+    ts=$(date +%s%N 2>/dev/null)
+    case "$ts" in ''|*[!0-9]*) ts="$(date +%s)-0" ;; esac
+    base="$q/${ts}-$$"
+    printf '%s=%s\n' "$dk" "$dv" > "$base.tmp" && mv "$base.tmp" "$base.req" || exit 1
+    i=0
+    while [ ! -f "$base.ack" ] && [ "$i" -lt 160 ]; do
+      sleep 0.05 2>/dev/null || sleep 1
+      i=$((i + 1))
+    done
+    if [ ! -f "$base.ack" ]; then
+      rm -f "$base.req"
+      echo "ERR no response from DynEqService, verify status"
+      exit 1
+    fi
+    result=$(cat "$base.ack")
+    rm -f "$base.ack"
+    echo "$result"
+    case "$result" in "OK "*) ;; *) exit 1 ;; esac
+    ;;
+  btcodec)
+    [ -f "$MODDIR/spk-eq.dex" ] || { echo "ERR missing dex"; exit 1; }
+    bt_nosave=0
+    if [ "$1" = "--nosave" ]; then
+      bt_nosave=1
+      shift
+    fi
+    if [ "$1" = "best" ]; then
+      bt_args="best"
+    else
+      t="$1"; sr="${2:-0}"; bt="${3:-0}"; s1="${4:-}"
+      is_signed_int "$t" || { echo "ERR invalid codec type"; exit 1; }
+      case "$sr" in ''|*[!0-9]*) echo "ERR invalid sample rate mask"; exit 1 ;; esac
+      case "$bt" in ''|*[!0-9]*) echo "ERR invalid bits mask"; exit 1 ;; esac
+      if [ -n "$s1" ]; then
+        is_signed_int "$s1" || { echo "ERR invalid quality mode"; exit 1; }
+        bt_args="$t $sr $bt $s1"
+      else
+        bt_args="$t $sr $bt"
+      fi
+    fi
+    dex_dir="/dev/.spkeq_dex"
+    bt_dex="$dex_dir/spk-eq.dex"
+    rm -f /data/local/tmp/op13_spkeq_bt.dex 2>/dev/null
+    mkdir -p "$dex_dir" && chmod 755 "$dex_dir" || { echo "ERR stage dex dir"; exit 1; }
+    if [ ! -f "$bt_dex" ] || ! cmp -s "$MODDIR/spk-eq.dex" "$bt_dex"; then
+      dtmp="$bt_dex.tmp.$$"
+      cp -f "$MODDIR/spk-eq.dex" "$dtmp" && chmod 644 "$dtmp" && mv -f "$dtmp" "$bt_dex" || { rm -f "$dtmp"; echo "ERR stage dex"; exit 1; }
+    fi
+    out=$(su 1000 -c "CLASSPATH=$bt_dex /system/bin/app_process /system/bin DynEqService --set-bt-codec $bt_args" 2>&1)
+    rc=$?
+    if [ "$rc" -eq 0 ] && [ "$bt_nosave" -eq 0 ]; then
+      parsed=$(echo "$out" | awk '/OK_BTCODEC/{t="";sr="";bt="";s1="";for(i=1;i<=NF;i++){if($i~/^type=/)t=substr($i,6);if($i~/^srMask=/)sr=substr($i,8);if($i~/^bitsMask=/)bt=substr($i,10);if($i~/^s1=/)s1=substr($i,4);} if(t!="") print t,sr,bt,s1}')
+      if [ -n "$parsed" ]; then
+        printf '%s\n' "$parsed" > "$D/bt_save_pref.flag"
+        chmod 644 "$D/bt_save_pref.flag" 2>/dev/null
+      fi
+    fi
+    sleep 0.4
+    : > "$D/bt_refresh.flag"
+    chmod 644 "$D/bt_refresh.flag" 2>/dev/null
+    (sleep 1.1; : > "$D/bt_refresh.flag"; chmod 644 "$D/bt_refresh.flag" 2>/dev/null) >/dev/null 2>&1 &
+    echo "$out"
+    [ "$rc" -eq 0 ] || exit 1
+    ;;
   native-reset)
     rm -f "$D/native_disabled" "$D/native_boot_pending"
     echo "OK native fuse cleared (reboot to mount)"
     ;;
+  boot-reset)
+    preinit=$(cat "$MODDIR/preinit-path" 2>/dev/null)
+    case "$preinit" in
+      /metadata/vold/ksu/spk_eq_master|/metadata/watchdog/ksu/spk_eq_master|/metadata/ksu/spk_eq_master)
+        rm -f "$preinit/blocked" "$preinit/boot_try" "$preinit/rebooted" "$preinit/skip"
+        sync
+        echo "OK boot protection cleared (reboot to enable)" ;;
+      *)
+        echo "ERR preinit dir not found"
+        exit 1 ;;
+    esac
+    ;;
   pa-reset)
-    set_kv pa_drive 0 >/dev/null
+    keep_mr=""
+    [ -f "$EC" ] && grep -Eq '^[[:space:]]*music_recommend[[:space:]]*=[[:space:]]*1[[:space:]]*$' "$EC" && keep_mr="music_recommend=1"
+    set_many pa_drive=0 $keep_mr >/dev/null
     : > "$D/pa_reset_watchdog"
     echo "OK pa watchdog reset"
     ;;
   restart)
     stop_service
-    rm -f "$OFF"
     if start_service; then
       echo "OK restarted pid=$(eq_pids)"
     else
@@ -666,19 +1454,25 @@ case "$cmd" in
     fi
     ;;
   reset)
-    write_default_engine_conf
-    rm -f "$ALLDEV" "$OFF"
-    : > "$MBC"
-    printf 'auto\n' > "$LIM"
+    (
+      exec 9>"$D/engine.lock" || exit 1
+      flock -x 0 <&9 || { echo "ERR engine lock"; exit 1; }
+      write_default_engine_conf || { echo "ERR write default"; exit 1; }
+      rm -f "$ALLDEV" "$OFF"
+      : > "$MBC"
+      printf 'auto\n' > "$LIM"
+    ) || exit 1
     start_service
-    echo "OK reset to v3.0 defaults"
+    echo "OK reset to v4.1 defaults"
     ;;
   logs)
     n="${1:-40}"
+    case "$n" in ''|*[!0-9]*) n=40 ;; esac
+    [ "$n" -gt 0 ] 2>/dev/null || n=40
     [ -f "$LOG" ] && tail -n "$n" "$LOG" || echo "(no logs)"
     ;;
   *)
-    echo "spkeq v3.0 — get | status | set K V | set-multi K=V... | preset NAME | slot-create/rename/save/delete | app-set/del | apps | apps-refresh | toggle | master on|off | all-devices 0|1 | pa-reset | native-reset | restart | reset | logs [N]"
+    echo "spkeq v4.1 — get | status | pose-check | route-check | dolby K [V] | dolby-stack get|set | conflicts | set K V | set-multi K=V... | music on|off | preset NAME | slot-create/rename/save/delete | app-set/del | apps | apps-refresh | toggle | master on|off | all-devices 0|1 | pa-reset | native-reset | boot-reset | restart | reset | logs [N]"
     exit 1
     ;;
 esac

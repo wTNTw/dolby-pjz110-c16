@@ -1,138 +1,229 @@
 #!/system/bin/sh
 # ==============================================================================
-# 安装脚本（KernelSU / Magisk 刷入时执行一次）
+# 一加13 全场景杜比 + 扬声器精校 v4.1 一体化安装脚本（KernelSU + NoMount）
 # ==============================================================================
 SKIPUNZIP=0
+tab=$(printf '\t')
+M="$MODPATH"
+. "$MODPATH/common.sh"
 
 ui_print " "
 ui_print "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-ui_print "  一加13 扬声器音效 · v3.0"
-ui_print "  作者：600斤的立子"
+ui_print "  一加13 全场景杜比 + 扬声器精校 · v4.1"
+ui_print "  作者：600斤的立子 · All-in-One NoMount"
 ui_print "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 ui_print " "
 
-if [ ! -f "$MODPATH/spk-eq.dex" ] || [ ! -f "$MODPATH/bin/spkeq" ]; then
-  ui_print "  ✗ 安装包不完整，已终止刷入"
-  abort "! 安装包校验失败"
+# 1. 环境与设备前置校验
+[ "$KSU" = true ] || abort '只支持 KernelSU / SukiSU'
+/data/adb/ksud initrc --help >/dev/null 2>&1 || abort '当前 KernelSU 版本不支持 initrc'
+[ -x "$BB" ] || abort '缺少 KernelSU busybox'
+[ "$(getprop ro.product.model)" = PJZ110 ] || abort '只支持一加 13（PJZ110）'
+[ "$(getprop ro.build.version.sdk)" = 37 ] || abort '只支持 Android 17 (SDK 37)'
+[ -d /metadata ] || abort '缺少 /metadata 分区'
+
+# 冲突模块检测（独立版杜比模块会导致同名 initrc 服务或卸载脚本冲突，即便已标记待卸载也必须先重启）
+if [ -d "/data/adb/modules/$OLD_DOLBY_ID" ]; then
+  ui_print "  ✗ 检测到已安装独立杜比模块 ($OLD_DOLBY_ID)"
+  ui_print "  → v4.0 已完整内置杜比全栈且移除第三方 App，无需重复安装"
+  ui_print "  → 请先在 KernelSU 中卸载 dolby_pjz110_fix 并重启，再刷入本模块"
+  abort "! 请先卸载 $OLD_DOLBY_ID 并重启"
 fi
-if [ -f "$MODPATH/lib64/libspkeqaidl.so" ]; then
-  ui_print "  ✓ 原生时域低延迟引擎 + 调音台校验通过"
+[ ! -d "/data/adb/modules/$OLD_ID" ] || abort "请先卸载旧杜比模块 ($OLD_ID) 并重启"
+[ ! -d "/data/adb/modules/$TEST_ID" ] || abort "请先卸载测试版 ($TEST_ID) 并重启"
+
+backend=$(meta_detect) || abort "元模块未适配、已停用或校验失败（默认需 NoMount 2.3.1+）"
+echo "$backend" > "$M/backend" || abort "无法保存元模块状态"
+if [ "$backend" != nomount ]; then
+  ui_print "  ⚠ 检测到实验元模块 ${backend%%:*}（仅离线模拟路径，未在实机冷启动验证）"
+fi
+
+if [ ! -f "$MODPATH/spk-eq.dex" ] || [ ! -f "$MODPATH/bin/spkeq" ] || { [ ! -f "$MODPATH/system/odm/lib64/soundfx/libspkeqaidl.so" ] && [ ! -f "$MODPATH/odm/lib64/soundfx/libspkeqaidl.so" ]; }; then
+  abort "! 安装包不完整，已终止刷入"
+fi
+
+sha() { set -- $(sha256sum "$1" 2>/dev/null); echo "$1"; }
+
+# 2. 检查 system_ext/lib64 同名库冲突
+rules=
+if ! meta_static; then rules=$("$NM_DIR/bin/nm" rule list 2>/dev/null); fi
+while IFS="$tab" read -r source target size label; do
+  [ -f "$MODPATH/$source" ] && [ "$(stat -c %s "$MODPATH/$source")" = "$size" ] || abort "载荷与开机清单不一致：$source"
+  case "$target" in /system_ext/lib64/*/*) continue ;; /system_ext/lib64/*) ;; *) continue ;; esac
+  [ -e "$target" ] || continue
+  if meta_static; then
+    prev="/data/adb/modules/$ID"
+    [ "$(cat "$prev/backend" 2>/dev/null)" = "$backend" ] && [ -f "$prev/$source" ] &&
+        [ ! -L "$prev/$source" ] && cmp -s "$prev/$source" "$target" && continue
+    abort "无法确认同名库归属：$target"
+  fi
+  echo "$rules" | grep -qF "$target -> /data/adb/modules/$ID/" || abort "系统里已有同名库：$target"
+done < "$MODPATH/files.tsv"
+
+# 3. 校验 VINTF 清单与 audio_effects_config.xml
+while IFS="$tab" read -r source target stock ours label; do
+  now=$(sha "$target")
+  [ "$now" = "$stock" ] || [ "$now" = "$ours" ] || abort "系统清单与适配版本不同：$target"
+  [ "$(sha "$MODPATH/early/$source")" = "$ours" ] || abort "安装包清单校验失败：$source"
+done < "$MODPATH/early/vintf.tsv"
+
+# /odm/etc/audio_effects_config.xml 直接由本模块通过元模块覆盖，不再因原厂小版本哈希差异拦装
+if [ "$backend" = nomount ]; then
+  ui_print "  ✓ 设备、NoMount 2.3.1+ 与系统清单校验通过（audio_effects_config.xml 将由模块直接覆盖）"
 else
-  ui_print "  ✓ 兼容音效引擎 + 调音台校验通过"
+  ui_print "  ✓ 设备、元模块(${backend%%:*})与系统清单校验通过（audio_effects_config.xml 将由模块直接覆盖）"
 fi
 
+# 保留用户此前切换的系统空间音频渲染器偏好（oplus.xml 与 dolby.xml 字节数一致，不影响 gate.sh）
+if [ -f "/data/adb/modules/$ID/system/odm/etc/audio_effects_config.xml" ] \
+   && grep -qF "libOplusSpatializerAidl_DKY.so" "/data/adb/modules/$ID/system/odm/etc/audio_effects_config.xml" \
+   && [ -f "$MODPATH/bin/oplus.xml" ]; then
+  cp -f "$MODPATH/bin/oplus.xml" "$MODPATH/system/odm/etc/audio_effects_config.xml"
+  ui_print "  ✓ 已保留原厂系统空间音频渲染器偏好"
+fi
+
+# 4. 设置权限与 SELinux 标签
+set_perm_recursive "$MODPATH" 0 0 0755 0644
+while IFS="$tab" read -r source mode label; do
+  set_perm "$MODPATH/$source" 0 0 "$mode" "$label"
+done < "$MODPATH/labels.tsv"
+for f in "$MODPATH"/*.sh "$MODPATH"/early/*.sh "$MODPATH/bin/spkeq" "$MODPATH/bin/spatial-response" "$MODPATH/atmosprobe"; do
+  [ -f "$f" ] && set_perm "$f" 0 0 0755
+done
+
+if meta_static; then
+  mkdir -p "$M/.runtime" || abort "暂存失败"
+  case "$backend" in
+    overlayfs:*)
+      meta_stage || abort "镜像内容生成失败，请检查原厂文件"
+      [ ! -e "$M/skip_mount" ] || abort "skip_mount 会阻止镜像复制"
+      for part in odm vendor system_ext; do
+        [ ! -e "$M/$part" ] && [ ! -L "$M/$part" ] &&
+          mv "$M/system/$part" "$M/$part" || abort "分区准备失败 $part"
+      done
+      ;;
+  esac
+fi
+
+# 5. 安装 preinit 早期检查与开机守护（先在临时目录校验完整再切入，避免中途失败破坏线上 preinit）
+P=$(pick_preinit_dir)
+[ ! -L "$P" ] || abort '早期目录是符号链接，已停止'
+P_STAGE="${P}.new.$$"
+rm -rf "$P_STAGE"
+mkdir -p "$P_STAGE" || abort '无法创建早期暂存目录'
+cp -R "$MODPATH/early/." "$P_STAGE/" && cp "$MODPATH/files.tsv" "$P_STAGE/files.tsv" || { rm -rf "$P_STAGE"; abort '复制早期文件失败'; }
+{
+  echo "WANT_MODEL='$(getprop ro.product.model)'"
+  echo "WANT_SDK='$(getprop ro.build.version.sdk)'"
+  echo "WANT_FINGERPRINT='$(getprop ro.build.fingerprint)'"
+} > "$P_STAGE/build.conf" || { rm -rf "$P_STAGE"; abort '无法记录系统版本'; }
+chown -R 0:0 "$P_STAGE"
+chmod 0755 "$P_STAGE" "$P_STAGE"/*.sh
+sync
+while IFS="$tab" read -r source target stock ours label; do
+  [ "$(sha "$P_STAGE/$source")" = "$ours" ] || { rm -rf "$P_STAGE"; abort "早期文件写入不完整：$source"; }
+done < "$P_STAGE/vintf.tsv"
+for f in early.sh gate.sh; do
+  cmp -s "$MODPATH/early/$f" "$P_STAGE/$f" || { rm -rf "$P_STAGE"; abort "早期文件写入不完整：$f"; }
+done
+cmp -s "$MODPATH/files.tsv" "$P_STAGE/files.tsv" || { rm -rf "$P_STAGE"; abort '早期文件写入不完整：files.tsv'; }
+mkdir -p "$P" || { rm -rf "$P_STAGE"; abort '无法创建早期目录'; }
+cp -R "$P_STAGE/." "$P/" || { rm -rf "$P_STAGE"; abort '切入早期目录失败'; }
+chown -R 0:0 "$P"
+chmod 0755 "$P" "$P"/*.sh
+rm -rf "$P_STAGE"
+rm -f "$P/blocked" "$P/boot_try" "$P/rebooted" "$P/skip"
+sync
+echo "$P" > "$MODPATH/preinit-path"
+sed -i "s|@PREINIT@|$P|g" "$MODPATH/initrc/dolby.rc" || abort '写入启动配置失败'
+grep -q '@PREINIT@' "$MODPATH/initrc/dolby.rc" && abort '启动配置不完整'
+ui_print "  ✓ 开机早期校验 (early/gate) 与 initrc 服务就绪"
+
+# 6. 初始化持久化配置（完整保留用户旧设置）
 CONF_DIR=/data/adb/spk-eq
 mkdir -p "$CONF_DIR"
-
-# 刷入新版本时清除旧熔断计数，让新版本有机会完整自检
 rm -f "$CONF_DIR/native_boot_pending" "$CONF_DIR/native_disabled"
 
-UPGRADE_FROM_V1=0
-[ ! -f "$CONF_DIR/engine.conf" ] && [ -f "$CONF_DIR/conf" ] && UPGRADE_FROM_V1=1
+if [ ! -f "$CONF_DIR/dolby_stack.conf" ]; then
+  cp -f "$MODPATH/dolby_default.conf" "$CONF_DIR/dolby_stack.conf"
+  chmod 644 "$CONF_DIR/dolby_stack.conf"
+  ui_print "  ✓ 已初始化杜比全栈配置（AC-4 7.1.4 / SADIE D2 / 游戏杜比官方路线）"
+else
+  ui_print "  ✓ 已保留现有杜比全栈配置"
+fi
 
 if [ ! -f "$CONF_DIR/engine.conf" ]; then
   cat > "$CONF_DIR/engine.conf" <<'EOF'
-# 一加13 扬声器音效 v3.0 配置（修改后实时无爆音生效，推荐在 WebUI 中调整）
-# 底层引擎: auto=原生低延迟优先(1.5ms，异常自动回退) | fft=兼容模式
+# 一加13 全场景杜比 + 扬声器精校 v4.1 引擎配置
 engine_mode=auto
-
-# 预设: k1_evo(K1进化) | bass(澎湃低音) | balanced(均衡自然) | punch(高能饱满) | vocal(清澈人声) | custom | slot:s<N>
 preset=k1_evo
-
-# 听感响度增强: 0=柔和自然 | 1=标准增强(默认) | 2=强劲饱满
 drive=1
-
-# 虚拟低音强度（0..100%，原生引擎生效）
 vbass=50
-
-# 横屏立体声拓宽（0..100%，原生引擎生效，竖屏自动收回）
 width=60
-
-# 人声分离与防刺耳: 1=开 | 0=关
 mbc=1
-
-# 动态风格: standard(标准) | night(夜间均衡) | cinema(影院对白)
+deesser=1
 mbc_mode=standard
-
-# 智能音量补偿（小音量补厚 + 大音量防破音）: 1=开 | 0=关
 vol_adapt=1
-
-# 双扬声场校准（基于实测声学曲线独立调校 + 跟随屏幕旋转）: 1=开 | 0=关
 asym=1
-
-# 竖屏/横屏双扬平衡（-3.0 .. +3.0 dB）
 bal_port=0.0
 bal_land=0.0
-
-# 低频防破音滤波 Hz: 0=关 | 60..180(默认115)
 hpf_hz=115
-
-# 兼容模式延迟与解析: 10=低延迟 | 20=均衡推荐 | 40=高解析（原生引擎固定 1.5ms）
 frame_ms=20
-
-# 功放硬件增压（进阶，默认关闭，带电量/异常自动保护）: 0=原厂 | 1=+1.5dB | 2=+2.25dB | 3=+3.0dB
 pa_drive=0
-
-# 传统 conf 曲线平滑开关: 1=开 | 0=关
 smooth_custom=1
-
-# 应用专属音效自动切换（后台/息屏同样生效）: 1=开 | 0=关
 app_auto=1
-
-# 三频快捷微调（-6.0 .. +6.0 dB）
+notify_status=1
+dolby_scene_auto=1
+dolby_split_hp=0
+dolby_per_bt=0
+speaker_dap_guard=0
+bt_auto_restore=1
+bt_smart_abr=0
 bass_trim=0.0
 mid_trim=0.0
 treble_trim=0.0
-
-# 限幅防削波: auto=智能防破音(推荐)
 limiter=auto
+hp_eq_on=0
+hp_preset=hp_custom
+music_recommend=0
+music_keep_dolby=0
+music_hp_mode=spatial
 EOF
-  ui_print "  ✓ 已初始化默认配置（K1 进化版 · 原生低延迟优先）"
+  ui_print "  ✓ 已初始化扬声器精校默认配置（K1 进化版 · 1.5ms 原生引擎）"
 else
-  ui_print "  ✓ 检测到已有配置，已完整保留你的设置、槽位与应用规则"
+  ui_print "  ✓ 已保留现有扬声器配置、槽位与应用规则"
 fi
 
 if [ ! -f "$CONF_DIR/conf" ]; then
   cat > "$CONF_DIR/conf" <<'CONFEOF'
-188:5.6:1.35:PK
-560:-3.2:1.60:PK
-735:-5.6:2.10:PK
-1950:3.2:1.45:PK
-3300:3.8:1.90:PK
-4500:1.0:2.80:PK
-5350:-3.4:2.40:PK
-8000:5.4:1.65:PK
-13000:2.0:1.30:HS
+195:5.4:1.10:PK
+380:1.8:1.15:PK
+780:-1.6:1.60:PK
+2150:2.0:1.35:PK
+3050:-0.6:2.10:PK
+4600:1.6:1.80:PK
+8400:3.2:1.50:PK
+12800:2.4:1.20:HS
 CONFEOF
-  ui_print "  ✓ 已写入全频自定义初始曲线"
-else
-  ui_print "  ✓ 检测到已有自定义曲线，保留不覆盖"
 fi
-
 [ -f "$CONF_DIR/mbc" ] || : > "$CONF_DIR/mbc"
-
-if [ $UPGRADE_FROM_V1 -eq 1 ] && [ -f "$CONF_DIR/limiter" ]; then
-  old_lim=$(tr -d ' \t\r\n' < "$CONF_DIR/limiter" 2>/dev/null)
-  if [ "$old_lim" = "-1" ] || [ "$old_lim" = "-1.0" ]; then
-    printf 'auto\n' > "$CONF_DIR/limiter"
-    ui_print "  ✓ 已将 v1.x 旧限幅配置平滑升级为智能防破音"
-  fi
-fi
 [ -f "$CONF_DIR/limiter" ] || printf 'auto\n' > "$CONF_DIR/limiter"
-
-set_perm_recursive "$MODPATH" 0 0 0755 0644
-set_perm "$MODPATH/post-fs-data.sh" 0 0 0755
-set_perm "$MODPATH/service.sh" 0 0 0755
-set_perm "$MODPATH/action.sh" 0 0 0755
-set_perm "$MODPATH/uninstall.sh" 0 0 0755
-set_perm "$MODPATH/bin/spkeq" 0 0 0755
-for f in engine.conf conf mbc limiter; do
+for f in engine.conf conf mbc limiter dolby_stack.conf; do
   [ -f "$CONF_DIR/$f" ] && chmod 644 "$CONF_DIR/$f"
 done
 
+# 默认 skip_mount，开机早期检查通过后由 post-fs-data.sh 放行挂载
+case "$backend" in
+  overlayfs:*) ui_print "  ℹ OverlayFS 镜像由元模块安装钩子生成，运行时改动需重装" ;;
+  *) touch "$MODPATH/skip_mount" ;;
+esac
+if ! meta_static && [ -d "/data/adb/modules/$ID/.runtime" ]; then
+  cp -a "/data/adb/modules/$ID/.runtime" "$MODPATH/"
+fi
+rm -f "$MODPATH/.runtime/player.off"
+
 ui_print " "
-ui_print "  ✦ 刷入完成！重启手机即可启用原生 1.5 ms 时域引擎"
-ui_print "  ✦ 实测精校：已按真机双麦扫频对齐上下扬频响（K1 保持原味）"
-ui_print "  ✦ 全新增强：虚拟低音、横屏立体声拓宽、夜间/影院动态与横竖屏平衡"
-ui_print "  ✦ 双重兜底：内置开机熔断，任何异常自动回退原厂挂载与兼容引擎"
+ui_print "  ✦ v4.1 一体化安装完成！重启手机即可生效"
+ui_print "  ✦ 杜比全栈 + 20段GEQ + GameDAP + AC-4/HRIR/游戏全景声均已集成至 WebUI"
+ui_print "  ✦ 无需第三方杜比 App，开机失败一次自动安全回退原厂"
 ui_print " "

@@ -12,9 +12,11 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <memory>
 #include <mutex>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <thread>
@@ -26,7 +28,12 @@
 #define MFD_CLOEXEC 0x0001U
 #endif
 
+#ifdef VQE_ADAPTER
+#include "vqe.hpp"
+#define LOG_TAG "PjzVqe"
+#else
 #define LOG_TAG "SpkEqAidl"
+#endif
 #define ALOGI(...) __android_log_print(ANDROID_LOG_INFO,  LOG_TAG, __VA_ARGS__)
 #define ALOGW(...) __android_log_print(ANDROID_LOG_WARN,  LOG_TAG, __VA_ARGS__)
 #define ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
@@ -169,12 +176,19 @@ static VendorApi gApi;
 
 static bool matchesImplUuid(const VendorAudioUuid* u) {
     if (!u) return false;
+#ifdef VQE_ADAPTER
+    static const uint8_t node[]={0xd5,0x9d,0xc9,0x54,0x61,0x6f};
+    return u->timeLow==0x64a0f614 && u->timeMid==0x7fa4 && u->timeHiAndVersion==0x48b8 &&
+        u->clockSeq==0xb081 && u->nodeBegin && u->nodeEnd-u->nodeBegin==6 &&
+        !std::memcmp(u->nodeBegin,node,6);
+#else
     if ((uint32_t)u->timeLow != spkeq::SPKEQ_IMPL_TIME_LOW) return false;
     if ((uint32_t)u->timeMid != spkeq::SPKEQ_UUID_TIME_MID) return false;
     if ((uint32_t)u->timeHiAndVersion != spkeq::SPKEQ_UUID_TIME_HI) return false;
     if ((uint32_t)u->clockSeq != spkeq::SPKEQ_UUID_CLOCK_SEQ) return false;
     if (!u->nodeBegin || !u->nodeEnd || (u->nodeEnd - u->nodeBegin) != 6) return false;
     return std::memcmp(u->nodeBegin, spkeq::SPKEQ_UUID_NODE, 6) == 0;
+#endif
 }
 
 // ---------- Stable AIDL NDK parcel framing helpers ----------
@@ -194,11 +208,22 @@ struct ParcelSpan {
 
 static void writeAudioUuid(AParcel* p, uint32_t timeLow) {
     ParcelSpan sp(p);
+#ifdef VQE_ADAPTER
+    const bool type=timeLow==spkeq::SPKEQ_TYPE_TIME_LOW;
+    static const uint8_t t[]={0x4a,0x3d,0x4c,0x98,0x0f,0x50};
+    static const uint8_t i[]={0xd5,0x9d,0xc9,0x54,0x61,0x6f};
+    AParcel_writeInt32(p,type?0x733fefa3:0x64a0f614);
+    AParcel_writeInt32(p,type?0x667e:0x7fa4);
+    AParcel_writeInt32(p,type?0x44e4:0x48b8);
+    AParcel_writeInt32(p,type?0xa1a5:0xb081);
+    AParcel_writeByteArray(p,reinterpret_cast<const int8_t*>(type?t:i),6);
+#else
     AParcel_writeInt32(p, (int32_t)timeLow);
     AParcel_writeInt32(p, (int32_t)spkeq::SPKEQ_UUID_TIME_MID);
     AParcel_writeInt32(p, (int32_t)spkeq::SPKEQ_UUID_TIME_HI);
     AParcel_writeInt32(p, (int32_t)spkeq::SPKEQ_UUID_CLOCK_SEQ);
     AParcel_writeByteArray(p, reinterpret_cast<const int8_t*>(spkeq::SPKEQ_UUID_NODE), 6);
+#endif
     sp.finish();
 }
 
@@ -248,8 +273,13 @@ static void writeDescriptor(AParcel* p) {
         }
         AParcel_writeInt32(p, 12); // cpuLoad (0.1 MIPS units)
         AParcel_writeInt32(p, 2);  // memoryUsage (KB approx)
+#ifdef VQE_ADAPTER
+        static const char kName[] = "VQE PJZ110";
+        static const char kImpl[] = "spk_eq_master";
+#else
         static const char kName[] = "SpkEq Native IIR";
         static const char kImpl[] = "spk_eq_master";
+#endif
         AParcel_writeString(p, kName, (int32_t)(sizeof(kName) - 1));
         AParcel_writeString(p, kImpl, (int32_t)(sizeof(kImpl) - 1));
         common.finish();
@@ -452,19 +482,21 @@ struct EffectStatusWire {
 static_assert(sizeof(EffectStatusWire) == 12, "IEffect::Status must be 12 bytes");
 
 static int countChannelsFromLayout(int32_t tag, int32_t val) {
-    if (tag == 3 || tag == 4 || tag == 5) { // indexMask / layoutMask / voiceMask
+    if (tag == 2 || tag == 3 || tag == 4) { // indexMask / layoutMask / voiceMask
         int c = __builtin_popcount((uint32_t)val);
         return c > 0 ? c : 2;
     }
     return 2;
 }
 
-// Parse Parameter.Common respecting AIDL parcelable length prefixes at every level
-static void parseParameterCommon(const AParcel* p, int32_t& outRate, int32_t& outCh, int64_t& outFrames) {
+// Parse Parameter.Common respecting AIDL parcelable length prefixes at every level.
+// Returns false only if an explicit AudioFormatDescription specifies a non-float32 PCM format.
+static bool parseParameterCommon(const AParcel* p, int32_t& outRate, int32_t& outCh, int64_t& outFrames) {
     int32_t start = AParcel_getDataPosition(p);
     int32_t size = 0;
-    if (AParcel_readInt32(p, &size) != STATUS_OK || size < 4) return;
+    if (AParcel_readInt32(p, &size) != STATUS_OK || size < 4) return true;
     int32_t end = start + size;
+    bool formatOk = true;
     int32_t session = 0, ioHandle = 0;
     if (AParcel_getDataPosition(p) - start < size) AParcel_readInt32(p, &session);
     if (AParcel_getDataPosition(p) - start < size) AParcel_readInt32(p, &ioHandle);
@@ -497,7 +529,35 @@ static void parseParameterCommon(const AParcel* p, int32_t& outRate, int32_t& ou
                                 }
                             }
                         }
+                        if (AParcel_getDataPosition(p) - bStart < bSize) {
+                            int32_t hasFmt = 0;
+                            AParcel_readInt32(p, &hasFmt);
+                            if (hasFmt != 0) {
+                                int32_t fStart = AParcel_getDataPosition(p);
+                                int32_t fSize = 0;
+                                if (AParcel_readInt32(p, &fSize) == STATUS_OK && fSize >= 4) {
+                                    int32_t fmtType = 1, pcmType = 4;
+                                    if (AParcel_getDataPosition(p) - fStart < fSize) AParcel_readInt32(p, &fmtType);
+                                    if (AParcel_getDataPosition(p) - fStart < fSize) AParcel_readInt32(p, &pcmType);
+                                    if (fmtType != 0 && (fmtType != 1 || (pcmType != 0 && pcmType != 4))) {
+                                        formatOk = false;
+                                    }
+                                    AParcel_setDataPosition(p, fStart + fSize);
+                                }
+                            }
+                        }
                         AParcel_setDataPosition(p, bStart + bSize);
+                    }
+                }
+                // Skip AudioOffloadInfo parcelable before int64 frameCount
+                if (AParcel_getDataPosition(p) - inStart < inSize) {
+                    int32_t hasOffload = 0;
+                    if (AParcel_readInt32(p, &hasOffload) == STATUS_OK && hasOffload != 0) {
+                        int32_t offStart = AParcel_getDataPosition(p);
+                        int32_t offSize = 0;
+                        if (AParcel_readInt32(p, &offSize) == STATUS_OK && offSize >= 4) {
+                            AParcel_setDataPosition(p, offStart + offSize);
+                        }
                     }
                 }
                 if (AParcel_getDataPosition(p) - inStart < inSize) {
@@ -511,12 +571,15 @@ static void parseParameterCommon(const AParcel* p, int32_t& outRate, int32_t& ou
         }
     }
     AParcel_setDataPosition(p, end);
+    return formatOk;
 }
 
 class EffectInstance {
 public:
     EffectInstance() {
+#ifndef VQE_ADAPTER
         engine_.prepare(48000.0);
+#endif
     }
     ~EffectInstance() {
         closeEffect();
@@ -524,18 +587,27 @@ public:
 
     binder_status_t handleOpen(const AParcel* in, AParcel* out, bool isReopen) {
         std::lock_guard<std::mutex> lk(mu_);
+        if (isReopen && state_.load(std::memory_order_acquire) == kStateInit) {
+            AParcel_writeInt32(out, EX_ILLEGAL_STATE);
+            AParcel_writeString(out, "Not open", 8);
+            return STATUS_OK;
+        }
         int32_t sr = sampleRate_;
         int32_t ch = channels_;
         int64_t fc = frameCount_;
         if (!isReopen && in) {
             int32_t hasCommon = 0;
             if (AParcel_readInt32(in, &hasCommon) == STATUS_OK && hasCommon != 0) {
-                parseParameterCommon(in, sr, ch, fc);
+                if (!parseParameterCommon(in, sr, ch, fc)) {
+                    AParcel_writeInt32(out, EX_ILLEGAL_ARGUMENT);
+                    AParcel_writeString(out, "Unsupported PCM format", 22);
+                    return STATUS_OK;
+                }
             }
         }
         stopThreadsLocked();
         sampleRate_ = sr;
-        channels_ = (ch >= 1 && ch <= 8) ? ch : 2;
+        channels_.store((ch >= 1 && ch <= 8) ? ch : 2, std::memory_order_release);
         frameCount_ = (fc >= 32 && fc <= 16384) ? fc : 960;
 
         size_t dataElems = (size_t)frameCount_ * (size_t)channels_ * 4u;
@@ -554,8 +626,19 @@ public:
             return STATUS_OK;
         }
 
+#ifdef VQE_ADAPTER
+        if (ch != 2 || !voice_->prepare(sampleRate_)) {
+            statusMq_.destroy();
+            inputMq_.destroy();
+            outputMq_.destroy();
+            AParcel_writeInt32(out, EX_ILLEGAL_ARGUMENT);
+            AParcel_writeString(out, "VQE unsupported", 15);
+            return STATUS_OK;
+        }
+#else
         engine_.prepare((double)sampleRate_);
         pollParamFile(true);
+#endif
         pendingRate_.store(0, std::memory_order_relaxed);
         pendingReset_.store(false, std::memory_order_relaxed);
         running_.store(true, std::memory_order_release);
@@ -565,10 +648,14 @@ public:
         worker_ = std::thread(&EffectInstance::workerLoop, this);
         watcher_ = std::thread(&EffectInstance::watcherLoop, this);
 
+#ifdef VQE_ADAPTER
+        ALOGI("VQE open rate=%d channels=%d",sr,ch);
+#else
         ALOGI("%s ok: sr=%d ch=%d frames=%lld mqElems=%zu lookahead=%d",
-              isReopen ? "reopen" : "open", sampleRate_, channels_,
+              isReopen ? "reopen" : "open", sampleRate_, channels_.load(std::memory_order_relaxed),
               (long long)frameCount_, dataElems, engine_.lookaheadFrames());
 
+#endif
         AParcel_writeInt32(out, EX_NONE);
         AParcel_writeInt32(out, 1); // non-null OpenEffectReturn
         ParcelSpan ret(out);
@@ -582,6 +669,9 @@ public:
     void closeEffect() {
         std::lock_guard<std::mutex> lk(mu_);
         stopThreadsLocked();
+#ifdef VQE_ADAPTER
+        voice_->close();
+#endif
         statusMq_.destroy();
         inputMq_.destroy();
         outputMq_.destroy();
@@ -590,7 +680,7 @@ public:
 
     binder_status_t handleCommand(const AParcel* in, AParcel* out) {
         int8_t cmd = -1;
-        AParcel_readByte(in, &cmd);
+        if (!in || AParcel_readByte(in, &cmd) != STATUS_OK) return STATUS_BAD_VALUE;
         std::lock_guard<std::mutex> lk(mu_);
         int8_t st = state_.load(std::memory_order_acquire);
         if (st == kStateInit) {
@@ -609,27 +699,65 @@ public:
             state_.store(kStateIdle, std::memory_order_release);
             pendingReset_.store(true, std::memory_order_release);
             if (statusMq_.evFlag) gApi.efWake(statusMq_.evFlag, kEfDataMqNotEmpty);
+        } else {
+            AParcel_writeInt32(out, EX_ILLEGAL_ARGUMENT);
+            AParcel_writeString(out, "Unknown command", 15);
+            return STATUS_OK;
         }
         AParcel_writeInt32(out, EX_NONE);
         return STATUS_OK;
     }
 
     binder_status_t handleSetParameter(const AParcel* in, AParcel* out) {
+        int32_t present = 0;
         int32_t tag = -1;
-        if (in && AParcel_readInt32(in, &tag) == STATUS_OK && tag == 0) {
+        if (!in || AParcel_readInt32(in, &present) != STATUS_OK || !present) return STATUS_BAD_VALUE;
+        if (AParcel_readInt32(in, &tag) == STATUS_OK && tag == 0) {
             // Parameter.common updated
             int32_t hasCommon = 0;
             if (AParcel_readInt32(in, &hasCommon) == STATUS_OK && hasCommon != 0) {
-                int32_t sr = sampleRate_, ch = channels_;
-                int64_t fc = frameCount_;
-                parseParameterCommon(in, sr, ch, fc);
                 std::lock_guard<std::mutex> lk(mu_);
+                int32_t sr = sampleRate_, ch = channels_.load(std::memory_order_relaxed);
+                int64_t fc = frameCount_;
+                if (!parseParameterCommon(in, sr, ch, fc)) {
+                    AParcel_writeInt32(out, EX_ILLEGAL_ARGUMENT);
+                    AParcel_writeString(out, "Unsupported PCM format", 22);
+                    return STATUS_OK;
+                }
+#ifdef VQE_ADAPTER
+                if (sr != sampleRate_ || ch != channels_.load(std::memory_order_relaxed)) {
+                    bool wasRunning = running_.load(std::memory_order_acquire);
+                    if (ch != 2) {
+                        AParcel_writeInt32(out, EX_ILLEGAL_ARGUMENT);
+                        AParcel_writeString(out, "VQE unsupported", 15);
+                        return STATUS_OK;
+                    }
+                    if (wasRunning) {
+                        std::unique_ptr<VoiceEngine> replacement(new VoiceEngine);
+                        if (!replacement->prepare(sr)) {
+                            AParcel_writeInt32(out, EX_ILLEGAL_ARGUMENT);
+                            AParcel_writeString(out, "VQE unsupported", 15);
+                            return STATUS_OK;
+                        }
+                        stopThreadsLocked();
+                        voice_.swap(replacement);
+                        sampleRate_ = sr;
+                        running_.store(true, std::memory_order_release);
+                        worker_ = std::thread(&EffectInstance::workerLoop, this);
+                        watcher_ = std::thread(&EffectInstance::watcherLoop, this);
+                    } else {
+                        sampleRate_ = sr;
+                    }
+                }
+#else
                 if (sr != sampleRate_) {
                     sampleRate_ = sr;
                     pendingRate_.store(sr, std::memory_order_release);
+                    if (statusMq_.evFlag) gApi.efWake(statusMq_.evFlag, kEfDataMqNotEmpty);
                     ALOGI("sampleRate updated -> %d", sr);
                 }
-                channels_ = (ch >= 1 && ch <= 8) ? ch : channels_;
+                if (ch >= 1 && ch <= 8) channels_.store(ch, std::memory_order_release);
+#endif
             }
         }
         pollParamFile(true);
@@ -657,6 +785,9 @@ private:
     }
 
     void pollParamFile(bool force) {
+#ifdef VQE_ADAPTER
+        (void)force;return;
+#endif
         std::lock_guard<std::mutex> lk(fileMu_);
         struct stat st{};
         if (stat(spkeq::SPKEQ_PARAMS_PATH, &st) != 0) return;
@@ -674,6 +805,7 @@ private:
         uint8_t* dst = reinterpret_cast<uint8_t*>(&blk);
         while (got < sizeof(blk)) {
             ssize_t r = read(fd, dst + got, sizeof(blk) - got);
+            if (r < 0 && errno == EINTR) continue;
             if (r <= 0) break;
             got += (size_t)r;
         }
@@ -685,21 +817,40 @@ private:
         lastMtimeNsec_ = st.st_mtim.tv_nsec;
         lastSize_ = st.st_size;
 
-        if (blk.seq == publishedSeq_ && hasPublished_) return;
-        uint32_t nextSlot = 1u - activeSlot_.load(std::memory_order_relaxed);
-        paramSlots_[nextSlot] = blk;
-        activeSlot_.store(nextSlot, std::memory_order_release);
-        paramGen_.fetch_add(1u, std::memory_order_release);
+        if (hasPublished_ && blk.seq == publishedSeq_ && blk.checksum == publishedChecksum_) return;
+        // fileMu_ serializes producers. Exchange only the middle slot, never
+        // overwrite the reader's slot, even if the audio thread is preempted.
+        paramSlots_[producerSlot_] = blk;
+        producerSlot_ = middle_.exchange(producerSlot_ | kUpdated, std::memory_order_acq_rel) & ~kUpdated;
         publishedSeq_ = blk.seq;
+        publishedChecksum_ = blk.checksum;
         hasPublished_ = true;
         ALOGI("loaded params seq=%u flags=0x%x eq=%u/%u mbc=%u vbass=%.2f width=%.2f in=%.1f/%.1f",
               blk.seq, blk.flags, blk.eqCountL, blk.eqCountR, blk.mbcCount,
               blk.vbassAmount, blk.widthAmount, blk.inputGainDbL, blk.inputGainDbR);
     }
 
+    // Expose a volatile frame counter via the existing watcher thread. No audio,
+    // filesystem writes or Binder calls on the real-time processing thread.
+    std::atomic<uint32_t> processedFrames_{0};
     void watcherLoop() {
+        unsigned ticks = 0;
+        uint32_t last = UINT32_MAX;
         while (running_.load(std::memory_order_acquire)) {
             pollParamFile(false);
+            if (ticks++ % 5 == 0) {
+                uint32_t frames = processedFrames_.load(std::memory_order_relaxed);
+                if (frames != last) {
+                    char name[16];
+#ifdef VQE_ADAPTER
+                    snprintf(name,sizeof(name),"VQE:%08x",frames);
+#else
+                    snprintf(name, sizeof(name), "SpkEq:%08x", frames);
+#endif
+                    prctl(PR_SET_NAME, name, 0, 0, 0);
+                    last = frames;
+                }
+            }
             for (int i = 0; i < 4 && running_.load(std::memory_order_acquire); ++i) {
                 usleep(20000); // 80 ms total poll interval, responsive shutdown within 20 ms
             }
@@ -708,22 +859,20 @@ private:
 
     void workerLoop() {
         setpriority(PRIO_PROCESS, 0, -19);
-        static constexpr size_t kChunkMax = 4096;
+        // One status per FMQ transfer. A 20 ms 192 kHz stereo period
+        // contains 7680 samples. Split only the DSP work, never the reply.
+        static constexpr size_t kChunkMax = 2 * 16384;
         std::vector<float> buf(kChunkMax);
-        uint32_t appliedGen = 0;
+#ifndef VQE_ADAPTER
+        bool firstParams = true;
+#endif
 
         while (running_.load(std::memory_order_acquire)) {
-            uint32_t efState = 0;
-            size_t availIn = inputMq_.availableToRead();
-            if (availIn == 0) {
-                gApi.efWait(statusMq_.evFlag,
-                            kEfDataMqNotEmpty | kEfDataMqUpdate | kEfInternalWake,
-                            &efState, 200000000LL /* 200 ms safety timeout */, true);
-                if (!running_.load(std::memory_order_acquire)) break;
-                availIn = inputMq_.availableToRead();
-                if (availIn == 0) continue;
+#ifdef VQE_ADAPTER
+            if (pendingReset_.exchange(false, std::memory_order_acq_rel)) {
+                voice_->reset();
             }
-
+#else
             int32_t newRate = pendingRate_.exchange(0, std::memory_order_acq_rel);
             if (newRate > 0) {
                 engine_.prepare((double)newRate);
@@ -731,17 +880,33 @@ private:
             if (pendingReset_.exchange(false, std::memory_order_acq_rel)) {
                 engine_.reset();
             }
-            uint32_t gen = paramGen_.load(std::memory_order_acquire);
-            if (gen != appliedGen) {
-                uint32_t slot = activeSlot_.load(std::memory_order_acquire);
-                engine_.applyParams(paramSlots_[slot], appliedGen == 0);
-                appliedGen = gen;
+            if (middle_.load(std::memory_order_acquire) & kUpdated) {
+                consumerSlot_ = middle_.exchange(consumerSlot_, std::memory_order_acq_rel) & ~kUpdated;
+                engine_.applyParams(paramSlots_[consumerSlot_], firstParams);
+                firstParams = false;
+            }
+#endif
+            int ch = channels_.load(std::memory_order_acquire);
+            size_t minSamples = (ch > 1) ? (size_t)ch : 1u;
+            uint32_t efState = 0;
+            size_t availIn = inputMq_.availableToRead();
+            if (availIn < minSamples) {
+                gApi.efWait(statusMq_.evFlag,
+                            kEfDataMqNotEmpty | kEfDataMqUpdate | kEfInternalWake,
+                            &efState, 200000000LL /* 200 ms safety timeout */, true);
+                if (!running_.load(std::memory_order_acquire)) break;
+                availIn = inputMq_.availableToRead();
+                if (availIn < minSamples) continue;
             }
 
-            int ch = channels_;
-            while (availIn > 0 && running_.load(std::memory_order_acquire)) {
+            while (availIn >= minSamples && running_.load(std::memory_order_acquire)) {
                 size_t availOut = outputMq_.availableToWrite();
-                if (availOut == 0) break;
+                if (availOut < minSamples) {
+                    uint32_t dummy = 0;
+                    gApi.efWait(statusMq_.evFlag, kEfStatusNotFull | kEfInternalWake,
+                                &dummy, 2000000LL /* 2 ms */, true);
+                    break;
+                }
                 size_t n = availIn;
                 if (n > availOut) n = availOut;
                 if (n > kChunkMax) n = kChunkMax;
@@ -751,7 +916,16 @@ private:
                 size_t got = inputMq_.read(buf.data(), n);
                 if (got == 0) break;
                 if (state_.load(std::memory_order_acquire) == kStateProcessing && ch == 2) {
+#ifdef VQE_ADAPTER
+                    for(size_t pos=0;pos<got;pos+=4096){
+                        size_t frames=std::min<size_t>(got-pos,4096)/2;
+                        if(voice_->process(buf.data()+pos,int(frames)))
+                            processedFrames_.fetch_add(frames,std::memory_order_relaxed);
+                    }
+#else
                     engine_.processStereo(buf.data(), buf.data(), (int)(got / 2u));
+                    if (engine_.hasParams()) processedFrames_.fetch_add(got / 2u, std::memory_order_relaxed);
+#endif
                 }
                 size_t put = outputMq_.write(buf.data(), got);
 
@@ -780,45 +954,61 @@ private:
     std::atomic<bool> pendingReset_{false};
 
     int32_t sampleRate_ = 48000;
-    int32_t channels_ = 2;
+    std::atomic<int32_t> channels_{2};
     int64_t frameCount_ = 960;
 
-    spkeq::SpkEqParamBlock paramSlots_[2] = {};
-    std::atomic<uint32_t> activeSlot_{0};
-    std::atomic<uint32_t> paramGen_{0};
-    uint32_t publishedSeq_ = 0;
+    spkeq::SpkEqParamBlock paramSlots_[3] = {};
+    static constexpr uint32_t kUpdated = 4;
+    uint32_t producerSlot_ = 0;
+#ifndef VQE_ADAPTER
+    uint32_t consumerSlot_ = 1;
+#endif
+    std::atomic<uint32_t> middle_{2};
+    uint32_t publishedSeq_ = 0, publishedChecksum_ = 0;
     bool hasPublished_ = false;
     ino_t lastIno_ = 0;
     time_t lastMtimeSec_ = 0;
     long lastMtimeNsec_ = 0;
     off_t lastSize_ = 0;
 
+#ifdef VQE_ADAPTER
+    std::unique_ptr<VoiceEngine> voice_{new VoiceEngine};
+#else
     spkeq::SpkEqEngine engine_;
+#endif
+};
+
+struct BinderHolder {
+    std::shared_ptr<EffectInstance> inst;
 };
 
 static std::mutex gRegMu;
-static std::unordered_map<void*, EffectInstance*> gInstances; // keyed by VendorSharedPtr.ptr
+static std::unordered_map<void*, std::shared_ptr<EffectInstance>> gInstances; // keyed by VendorSharedPtr.ptr
 
 static void* binderOnCreate(void* args) {
     return args;
 }
 
 static void binderOnDestroy(void* userData) {
-    auto* inst = static_cast<EffectInstance*>(userData);
-    {
-        std::lock_guard<std::mutex> lk(gRegMu);
-        for (auto it = gInstances.begin(); it != gInstances.end();) {
-            if (it->second == inst) it = gInstances.erase(it);
-            else ++it;
+    auto* holder = static_cast<BinderHolder*>(userData);
+    if (holder) {
+        EffectInstance* raw = holder->inst.get();
+        {
+            std::lock_guard<std::mutex> lk(gRegMu);
+            for (auto it = gInstances.begin(); it != gInstances.end();) {
+                if (it->second.get() == raw) it = gInstances.erase(it);
+                else ++it;
+            }
         }
+        delete holder;
     }
-    delete inst;
 }
 
 static binder_status_t binderOnTransact(AIBinder* binder, transaction_code_t code,
                                         const AParcel* in, AParcel* out) {
-    auto* inst = static_cast<EffectInstance*>(AIBinder_getUserData(binder));
-    if (!inst) return STATUS_BAD_VALUE;
+    auto* holder = static_cast<BinderHolder*>(AIBinder_getUserData(binder));
+    if (!holder || !holder->inst) return STATUS_BAD_VALUE;
+    EffectInstance* inst = holder->inst.get();
     switch (code) {
         case kTxOpen:
             return inst->handleOpen(in, out, false);
@@ -896,10 +1086,11 @@ int32_t createEffect(const void* in_impl_uuid, void* out_instance_spp) {
     AIBinder_Class* cls = getEffectBinderClass();
     if (!cls) return EX_SERVICE_SPECIFIC;
 
-    auto* inst = new EffectInstance();
-    AIBinder* binder = AIBinder_new(cls, inst);
+    auto inst = std::make_shared<EffectInstance>();
+    auto* holder = new BinderHolder{inst};
+    AIBinder* binder = AIBinder_new(cls, holder);
     if (!binder) {
-        delete inst;
+        delete holder;
         return EX_SERVICE_SPECIFIC;
     }
     if (gApi.markVintf) gApi.markVintf(binder);
@@ -934,12 +1125,12 @@ int32_t destroyEffect(const void* in_instance_spp) {
     if (!in_instance_spp) return EX_ILLEGAL_ARGUMENT;
     const auto* sp = static_cast<const VendorSharedPtr*>(in_instance_spp);
     if (!sp->ptr) return EX_NONE;
-    EffectInstance* inst = nullptr;
+    std::shared_ptr<EffectInstance> inst;
     {
         std::lock_guard<std::mutex> lk(gRegMu);
         auto it = gInstances.find(sp->ptr);
         if (it != gInstances.end()) {
-            inst = it->second;
+            inst = std::move(it->second);
             gInstances.erase(it);
         }
     }

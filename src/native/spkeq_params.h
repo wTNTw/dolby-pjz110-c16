@@ -1,4 +1,5 @@
 #pragma once
+#include <math.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -14,6 +15,7 @@ static const uint32_t SPKEQ_FLAG_ENABLED   = 1u << 0;
 static const uint32_t SPKEQ_FLAG_MBC       = 1u << 1;
 static const uint32_t SPKEQ_FLAG_LIMITER   = 1u << 2;
 static const uint32_t SPKEQ_FLAG_LANDSCAPE = 1u << 3;
+static const uint32_t SPKEQ_FLAG_DEESSER   = 1u << 4;
 
 // Filter types aligned with DynEqService.java
 static const uint32_t SPKEQ_FILT_PK        = 0u; // RBJ peaking EQ
@@ -94,11 +96,38 @@ static inline uint32_t spkeq_fnv1a32(const void* data, uint32_t len) {
     return h;
 }
 
+static inline int spkeq_is_finite_f(float v) {
+    return isfinite(v) ? 1 : 0;
+}
+
 static inline int spkeq_validate_params(const SpkEqParamBlock* b) {
     if (!b) return 0;
     if (b->magic != SPKEQ_PARAM_MAGIC || b->version != SPKEQ_PARAM_VERSION) return 0;
     if (b->eqCountL > SPKEQ_MAX_BIQUADS || b->eqCountR > SPKEQ_MAX_BIQUADS) return 0;
     if (b->mbcCount > SPKEQ_MAX_MBC) return 0;
+    if (!spkeq_is_finite_f(b->inputGainDbL) || !spkeq_is_finite_f(b->inputGainDbR)
+        || !spkeq_is_finite_f(b->hpfHzL) || !spkeq_is_finite_f(b->hpfHzR)
+        || !spkeq_is_finite_f(b->vbassAmount) || !spkeq_is_finite_f(b->widthAmount)
+        || !spkeq_is_finite_f(b->limThresholdDb) || !spkeq_is_finite_f(b->limAttackMs)
+        || !spkeq_is_finite_f(b->limReleaseMs) || !spkeq_is_finite_f(b->limRatio)) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < b->eqCountL; ++i) {
+        if (!spkeq_is_finite_f(b->eqL[i].freq) || !spkeq_is_finite_f(b->eqL[i].gainDb)
+            || !spkeq_is_finite_f(b->eqL[i].q)) return 0;
+    }
+    for (uint32_t i = 0; i < b->eqCountR; ++i) {
+        if (!spkeq_is_finite_f(b->eqR[i].freq) || !spkeq_is_finite_f(b->eqR[i].gainDb)
+            || !spkeq_is_finite_f(b->eqR[i].q)) return 0;
+    }
+    for (uint32_t i = 0; i < b->mbcCount; ++i) {
+        if (!spkeq_is_finite_f(b->mbc[i].cutoffHz) || !spkeq_is_finite_f(b->mbc[i].thresholdDb)
+            || !spkeq_is_finite_f(b->mbc[i].ratio) || !spkeq_is_finite_f(b->mbc[i].attackMs)
+            || !spkeq_is_finite_f(b->mbc[i].releaseMs) || !spkeq_is_finite_f(b->mbc[i].kneeDb)
+            || !spkeq_is_finite_f(b->mbc[i].preGainDb) || !spkeq_is_finite_f(b->mbc[i].postGainDb)) {
+            return 0;
+        }
+    }
     uint32_t expected = spkeq_fnv1a32(b, (uint32_t)(sizeof(SpkEqParamBlock) - sizeof(uint32_t)));
     return expected == b->checksum;
 }
