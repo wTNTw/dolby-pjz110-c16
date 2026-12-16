@@ -207,7 +207,17 @@
     paPendingTier: null,
     paConfirmTimer: null,
     pollTimer: null,
-    holdPollUntil: 0
+    holdPollUntil: 0,
+    refreshInFlight: false,
+    refreshPending: false,
+    refreshPendingFull: false,
+    pollCount: 0,
+    actionSeq: 0,
+    pageHidden: false,
+    lastAppRulesSig: '',
+    lastSlotGridSig: '',
+    lastHpStripSig: '',
+    lastCanvasSig: ''
   };
 
   function $(id) { return document.getElementById(id); }
@@ -313,7 +323,9 @@
     if (save !== false) {
       try { localStorage.setItem('spkeq_theme_mode', _themeMode); } catch (_) {}
     }
-    drawCanvas();
+    _cssVarCacheTheme = '';
+    _cssVarCache = null;
+    drawCanvas(true);
   }
 
   function initPrefs() {
@@ -401,9 +413,17 @@
   function rawExec(cmd, form, bridgeObj, timeoutMs) {
     return new Promise(function (resolve) {
       var settled = false;
+      var cbName = null;
+      function cleanupCb() {
+        if (cbName) {
+          try { delete window[cbName]; } catch (_) {}
+          cbName = null;
+        }
+      }
       function finish(code, stdout, stderr) {
         if (settled) return;
         settled = true;
+        cleanupCb();
         resolve({ code: Number(code || 0), stdout: String(stdout || ''), stderr: String(stderr || '') });
       }
       var timer = setTimeout(function () { finish(-99, '', 'timeout'); }, timeoutMs || 6000);
@@ -417,9 +437,8 @@
       }
       try {
         if (form === 'name3-json') {
-          var cbName = '__spkeq_cb_' + (++cbSeq) + '_' + Date.now();
+          cbName = '__spkeq_cb_' + (++cbSeq) + '_' + Date.now();
           window[cbName] = function (c, o, e) {
-            try { delete window[cbName]; } catch (_) {}
             done(c, o, e);
           };
           bridgeObj.exec(cmd, '{"cwd":"/"}', cbName);
@@ -448,12 +467,23 @@
       $('statusSub').textContent = '本地预览 · 可直接体验曲线与调音台';
       return false;
     }
-    var forms = ['name3-json', 'fn3-json', 'fn2', 'obj3', 'direct'];
+    var probeCmd = 'for p in ' + BIN_CANDIDATES.join(' ') + '; do [ -x "$p" ] && echo "$p" && break; done';
+    var combinedCmd = 'echo SPKEQ_OK; ' + probeCmd;
+    // KernelSU always uses async name3-json; never fall through to blocking synchronous direct exec on ksu.
+    var forms = (b.name === 'ksu')
+      ? ['name3-json', 'name3-json']
+      : ['name3-json', 'fn3-json', 'fn2', 'obj3', 'direct'];
+    var probedBin = '';
     for (var i = 0; i < forms.length; i++) {
-      var res = await rawExec('echo SPKEQ_OK', forms[i], b.obj, 5000);
+      var res = await rawExec(combinedCmd, forms[i], b.obj, b.name === 'ksu' ? 3000 : 5000);
       if (res.code === 0 && res.stdout.indexOf('SPKEQ_OK') >= 0) {
         state.bridgeName = b.name;
         state.bridgeForm = forms[i];
+        var lines = res.stdout.trim().split('\n');
+        for (var li = 1; li < lines.length; li++) {
+          var cand = lines[li].trim();
+          if (cand.indexOf('/') === 0) { probedBin = cand; break; }
+        }
         break;
       }
     }
@@ -461,10 +491,13 @@
       $('bridgeInfo').textContent = 'Root 桥接握手失败';
       return false;
     }
-    var probeCmd = 'for p in ' + BIN_CANDIDATES.join(' ') + '; do [ -x "$p" ] && echo "$p" && break; done';
-    var pr = await execShell(probeCmd);
-    var p = pr.stdout.trim().split('\n')[0];
-    if (p) state.bin = p;
+    if (probedBin) {
+      state.bin = probedBin;
+    } else {
+      var pr = await execShell(probeCmd, 4000);
+      var p = pr.stdout.trim().split('\n')[0];
+      if (p) state.bin = p;
+    }
     $('bridgeInfo').textContent = '已连接 ' + state.bridgeName + ' (' + state.bridgeForm + ')';
     return !!state.bin;
   }
@@ -951,8 +984,25 @@
     var frac = Math.max(0, Math.min(1, (y - PAD.t) / g.ph));
     return g.max - frac * (g.max - g.min);
   }
+  var _cssVarCacheTheme = '';
+  var _cssVarCache = null;
   function cssVar(name) {
-    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    var theme = document.documentElement.getAttribute('data-theme') || '';
+    if (!_cssVarCache || _cssVarCacheTheme !== theme) {
+      _cssVarCacheTheme = theme;
+      _cssVarCache = Object.create(null);
+      var cs = getComputedStyle(document.documentElement);
+      var keys = [
+        '--grid-major', '--grid-minor', '--grid-zero', '--text-3',
+        '--curve-main', '--curve-main-fill', '--curve-main-fill-mid', '--curve-node-fill',
+        '--curve-bot', '--curve-ref', '--curve-ref-bot', '--graph-bg', '--ink-inv'
+      ];
+      for (var i = 0; i < keys.length; i++) _cssVarCache[keys[i]] = cs.getPropertyValue(keys[i]).trim();
+    }
+    if (name in _cssVarCache) return _cssVarCache[name];
+    var v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    _cssVarCache[name] = v;
+    return v;
   }
 
   var MINOR_TICKS = [30, 40, 60, 70, 80, 90, 300, 400, 600, 700, 800, 900, 3000, 4000, 6000, 7000, 8000, 9000];
@@ -1008,12 +1058,44 @@
     return ys[lo] + (ys[hi] - ys[lo]) * t;
   }
 
-  function drawCanvas() {
+  function computeCanvasSig(g) {
+    var st = (state.data && state.data.status) || {};
+    var isEd = isCustomEditing();
+    var nodesSig = '';
+    if (isEd || isCustomPreset(activeBenchPreset())) {
+      for (var i = 0; i < state.nodes.length; i++) {
+        var n = state.nodes[i];
+        nodesSig += (n.on === false ? '0' : '1') + n.t + Math.round(n.f) + ':' + Math.round(n.g * 10) + ':' + Math.round(n.q * 100) + ';';
+      }
+    }
+    var ct = Array.isArray(st.curveTop) ? st.curveTop : null;
+    var cb = Array.isArray(st.curveBot) ? st.curveBot : null;
+    var curveSig = ct ? (ct.length + ':' + ct[0] + ':' + ct[ct.length >> 1] + ':' + ct[ct.length - 1]) : '';
+    if (cb) curveSig += '|' + cb[0] + ':' + cb[cb.length >> 1] + ':' + cb[cb.length - 1];
+    return [
+      document.documentElement.getAttribute('data-theme') || '',
+      g.w, g.h, state.benchScene, state.preset, state.hpPreset,
+      isEd ? 1 : 0, state.selIdx, state.draggingIdx,
+      state.refCurve, state.showRef ? 1 : 0, state.showRefBot ? 1 : 0,
+      state.showBot ? 1 : 0, state.stackView ? 1 : 0, state.legendVisible ? 1 : 0,
+      st.asym !== false ? 1 : 0, st.externalRoute ? 1 : 0,
+      st.effectivePreset || '', st.volume || 0,
+      curveSig, nodesSig
+    ].join('|');
+  }
+
+  function drawCanvas(force) {
     syncLegendUi();
     var g = canvasGeom();
     var cv = g.cv;
     var dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-    if (cv.width !== Math.round(g.w * dpr) || cv.height !== Math.round(g.h * dpr)) {
+    var needResize = (cv.width !== Math.round(g.w * dpr) || cv.height !== Math.round(g.h * dpr));
+    var sig = computeCanvasSig(g);
+    if (!force && !needResize && state.draggingIdx < 0 && sig === state.lastCanvasSig) {
+      return;
+    }
+    state.lastCanvasSig = sig;
+    if (needResize) {
       cv.width = Math.round(g.w * dpr);
       cv.height = Math.round(g.h * dpr);
     }
@@ -1965,6 +2047,9 @@
     var isHp = (state.benchScene === 'hp');
     strip.classList.toggle('hidden', !isHp);
     if (!isHp) return;
+    var sig = state.hpPreset + '|' + state.slots.map(function (s) { return s.id + ':' + s.name; }).join(',');
+    if (sig === state.lastHpStripSig) return;
+    state.lastHpStripSig = sig;
     strip.innerHTML = '';
 
     var leg = document.createElement('button');
@@ -2082,6 +2167,12 @@
   /* ========================================================= 动态多槽位网格（奇偶对称） */
   function renderSlotGrid() {
     var grid = $('slotGrid');
+    var sig = [
+      state.benchScene, state.preset, state.hpPreset, state.editingCustom ? 1 : 0,
+      state.slots.map(function (s) { return s.id + ':' + s.name + ':' + (s.conf || ''); }).join(',')
+    ].join('|');
+    if (sig === state.lastSlotGridSig) return;
+    state.lastSlotGridSig = sig;
     grid.innerHTML = '';
     $('slotCount').textContent = state.slots.length + ' / ' + MAX_SLOTS;
 
@@ -2417,6 +2508,15 @@
     if (document.activeElement && box.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') {
       return;
     }
+    var rulesSig = [
+      state.appAuto ? 1 : 0, activePkg, state.preset,
+      state.slots.map(function (s) { return s.id + ':' + s.name; }).join(','),
+      state.appRules.map(function (r) {
+        return [r.pkg, r.target, r.frameMs, r.label, r.volPct, r.mbcMode, r.btMode, r.dapProfile].join(':');
+      }).join(';')
+    ].join('|');
+    if (rulesSig === state.lastAppRulesSig) return;
+    state.lastAppRulesSig = rulesSig;
     box.innerHTML = '';
 
     if (!state.appRules.length) {
@@ -2838,8 +2938,10 @@
     }
     if (musicBusy) return;
     musicBusy = true;
+    state.actionSeq++;
     $('swMusic').disabled = true;
     if ($('segMusicHpMode')) $('segMusicHpMode').classList.add('disabled');
+    if (key === 'music_hp_mode' && $('segMusicHpMode')) setSeg('segMusicHpMode', String(val));
     state.holdPollUntil = Date.now() + 5000;
     try {
       var cmd, field, expected;
@@ -2856,9 +2958,10 @@
       }
       var r = await spkeq(cmd);
       if (r.code || !/^OK /.test(r.stdout)) throw new Error(r.stdout || r.stderr || '写入失败');
-      for (var i = 0; i < 8; i++) {
-        await new Promise(function (resolve) { setTimeout(resolve, 360); });
-        var reply = await spkeq('get');
+      var waits = [100, 140, 180, 220, 260, 320, 380, 420];
+      for (var i = 0; i < waits.length; i++) {
+        await new Promise(function (resolve) { setTimeout(resolve, waits[i]); });
+        var reply = await spkeq('get --lite');
         if (reply.code) continue;
         var bundle = null;
         try { bundle = JSON.parse(reply.stdout); } catch (_) { continue; }
@@ -2871,7 +2974,7 @@
       throw new Error('已写入，服务尚未确认');
     } catch (e) {
       showToast(String(e.message || e), 'err');
-      await refresh(false);
+      await refresh(false, true);
     } finally {
       state.holdPollUntil = 0;
       musicBusy = false;
@@ -3499,19 +3602,86 @@
     }
   }
 
-  async function refresh(isAutoPoll) {
+  function saveCachedBundle(bundle) {
+    try {
+      if (!bundle || !bundle.status) return;
+      sessionStorage.setItem('spkeq_last_bundle', JSON.stringify({
+        running: !!bundle.running,
+        masterOff: !!bundle.masterOff,
+        allDevices: !!bundle.allDevices,
+        status: bundle.status,
+        slots: Array.isArray(bundle.slots) ? bundle.slots : [],
+        appRules: Array.isArray(bundle.appRules) ? bundle.appRules : [],
+        conflicts: Array.isArray(bundle.conflicts) ? bundle.conflicts : [],
+        dolbyStack: bundle.dolbyStack || null,
+        hpConf: bundle.hpConf || ''
+      }));
+    } catch (_) {}
+  }
+
+  function stopPolling() {
+    if (state.pollTimer) {
+      clearTimeout(state.pollTimer);
+      state.pollTimer = null;
+    }
+  }
+
+  function schedulePoll(delayMs) {
+    stopPolling();
+    if (!state.bin || state.pageHidden || document.hidden) return;
+    state.pollTimer = setTimeout(function () {
+      state.pollTimer = null;
+      if (state.pageHidden || document.hidden) return;
+      refresh(true, true).finally(function () {
+        schedulePoll(3000);
+      });
+    }, delayMs != null ? delayMs : 3000);
+  }
+
+  async function refresh(isAutoPoll, lite) {
     if (!state.bin) return;
+    if (isAutoPoll && (state.pageHidden || document.hidden)) return;
     if (state.dolbyPending || musicBusy) return;
     if (isAutoPoll && (state.draggingIdx >= 0 || state.faderDragging || state.saveTimer || Date.now() < state.holdPollUntil)) return;
-    var res = await spkeq('get');
-    if (state.dolbyPending || musicBusy) return;
-    if (res.code === 0 && res.stdout) {
-      try { renderBundle(JSON.parse(res.stdout)); } catch (_) {}
+    if (state.refreshInFlight) {
+      if (!isAutoPoll) {
+        state.refreshPending = true;
+        if (lite === false) state.refreshPendingFull = true;
+      }
+      return;
+    }
+    state.refreshInFlight = true;
+    var reqSeq = state.actionSeq;
+    var useLite = (lite === true);
+    if (isAutoPoll) {
+      state.pollCount = (state.pollCount + 1) % 6;
+      useLite = (state.pollCount !== 0);
+    }
+    try {
+      var res = await spkeq(useLite ? 'get --lite' : 'get', 5000);
+      if (state.dolbyPending || musicBusy) return;
+      if (isAutoPoll && reqSeq !== state.actionSeq) return;
+      if (res.code === 0 && res.stdout) {
+        try {
+          var parsed = JSON.parse(res.stdout);
+          renderBundle(parsed);
+          saveCachedBundle(parsed);
+        } catch (_) {}
+      }
+    } finally {
+      state.refreshInFlight = false;
+      if (state.refreshPending && !state.pageHidden && !document.hidden) {
+        var needFull = state.refreshPendingFull;
+        state.refreshPending = false;
+        state.refreshPendingFull = false;
+        refresh(false, !needFull);
+      }
     }
   }
 
   async function setParam(key, val, tip) {
-    state.holdPollUntil = Date.now() + 1400;
+    state.actionSeq++;
+    state.holdPollUntil = Date.now() + 900;
     if (!state.bin) {
       if (key === 'preset') { state.preset = val; highlightPresetCards(); renderWorkbench(); drawCanvas(); }
       if (key === 'app_auto') { state.appAuto = (val === '1'); renderAppRules(); }
@@ -3522,7 +3692,7 @@
     if (res.code === 0 && res.stdout.indexOf('OK') === 0) {
       if (res.stdout.indexOf('music_recommend=0') >= 0) showToast('已退出音乐推荐，改动已写入个人设置');
       else if (tip) showToast(tip);
-      setTimeout(function () { refresh(false); }, 650);
+      setTimeout(function () { refresh(false, true); }, 120);
     } else {
       showToast('设置失败：' + (res.stdout || res.stderr), 'err');
     }
@@ -3813,7 +3983,8 @@
 
     async function doToggleMaster() {
       if (!state.bin) { showToast('预览模式下无法切换硬件状态'); return; }
-      state.holdPollUntil = Date.now() + 1400;
+      state.actionSeq++;
+      state.holdPollUntil = Date.now() + 900;
       var res = await spkeq('toggle');
       if (res.code === 0 && res.stdout.indexOf('OK') === 0) {
         var isOn = res.stdout.indexOf('OK on') >= 0;
@@ -3821,7 +3992,7 @@
       } else {
         showToast('切换总开关失败：' + (res.stdout || res.stderr), 'err');
       }
-      setTimeout(function () { refresh(false); }, 650);
+      setTimeout(function () { refresh(false, true); }, 120);
     }
     $('btnMaster').addEventListener('click', doToggleMaster);
     $('btnAB').addEventListener('click', doToggleMaster);
@@ -4201,7 +4372,9 @@
     var controlQueue = Promise.resolve();
     function submitControl(arg, tip, timeoutMs) {
       if (!state.bin) { if (tip) showToast(tip + '（预览）'); return Promise.resolve(); }
+      state.actionSeq++;
       state.dolbyPending = (state.dolbyPending || 0) + 1;
+      var isStack = String(arg || '').indexOf('dolby-stack') === 0;
       controlQueue = controlQueue.then(async function () {
         var r = await spkeq(arg, timeoutMs || 15000);
         if (r.code !== 0 || !/^OK /.test((r.stdout || '').trim())) {
@@ -4213,7 +4386,7 @@
         showToast('杜比设置失败：' + e.message, 'err');
         if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
       }).finally(function () {
-        if (--state.dolbyPending === 0) setTimeout(function () { refresh(false); }, 180);
+        if (--state.dolbyPending === 0) setTimeout(function () { refresh(false, !isStack); }, 60);
       });
       return controlQueue;
     }
@@ -4948,7 +5121,39 @@
       setTimeout(function () { refresh(false); }, 800);
     });
 
-    window.addEventListener('resize', function () { closeFilterMenu(); drawCanvas(); });
+    window.addEventListener('resize', function () { closeFilterMenu(); drawCanvas(true); });
+    document.addEventListener('visibilitychange', function () {
+      state.pageHidden = !!document.hidden;
+      if (state.pageHidden) {
+        stopPolling();
+      } else {
+        _cssVarCacheTheme = '';
+        _cssVarCache = null;
+        if (window.requestAnimationFrame) {
+          requestAnimationFrame(function () { drawCanvas(true); });
+        } else {
+          drawCanvas(true);
+        }
+        if (state.bin) {
+          refresh(false, true).finally(function () { schedulePoll(3000); });
+        }
+      }
+    });
+    window.addEventListener('pagehide', function () {
+      state.pageHidden = true;
+      stopPolling();
+    });
+    window.addEventListener('pageshow', function (ev) {
+      state.pageHidden = !!document.hidden;
+      if (!state.pageHidden) {
+        if (window.requestAnimationFrame) {
+          requestAnimationFrame(function () { drawCanvas(true); });
+        }
+        if (ev && ev.persisted && state.bin) {
+          refresh(false, true).finally(function () { schedulePoll(3000); });
+        }
+      }
+    });
   }
 
   /* ========================================================= 启动 */
@@ -4963,15 +5168,22 @@
     initPrefs();
     state.nodes = cloneBlueprint('k1_evo');
     bindEvents();
+    if (findBridgeObj()) {
+      try {
+        var cachedRaw = sessionStorage.getItem('spkeq_last_bundle');
+        if (cachedRaw) renderBundle(JSON.parse(cachedRaw));
+      } catch (_) {}
+    }
     highlightPresetCards();
     renderAppRules();
     renderWorkbench();
-    drawCanvas();
+    drawCanvas(true);
 
     initBridge().then(function (ok) {
       if (ok) {
-        refresh(false);
-        state.pollTimer = setInterval(function () { refresh(true); }, 2500);
+        refresh(false, false).finally(function () {
+          schedulePoll(3000);
+        });
       }
     });
   }

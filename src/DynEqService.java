@@ -4,6 +4,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.media.audiofx.AudioEffect;
 import android.media.audiofx.DynamicsProcessing;
+import android.os.FileObserver;
 import java.io.*;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
@@ -6674,11 +6675,52 @@ public class DynEqService {
         final AtomicBoolean dolbyBusy = new AtomicBoolean(false);
         final AtomicBoolean dolbyDirty = new AtomicBoolean(false);
         final Object dpLock = new Object();
+        final Object loopWakeLock = new Object();
+        final AtomicBoolean loopWakePending = new AtomicBoolean(false);
+        final Runnable wakeLoop = () -> {
+            loopWakePending.set(true);
+            synchronized (loopWakeLock) {
+                loopWakeLock.notifyAll();
+            }
+        };
+        final List<FileObserver> wakeObservers = new ArrayList<>();
+        try {
+            File dirFile = new File(DIR);
+            File queueDir = new File(DIR, "dolby_queue");
+            if (!queueDir.exists()) queueDir.mkdirs();
+            int mask = FileObserver.MOVED_TO | FileObserver.CLOSE_WRITE | FileObserver.CREATE | FileObserver.DELETE;
+            FileObserver dirObs = new FileObserver(dirFile.getAbsolutePath(), mask) {
+                @Override
+                public void onEvent(int event, String path) {
+                    if (path == null) return;
+                    if (path.equals("status.json") || path.startsWith("status.json.")
+                            || path.equals("service.log") || path.endsWith(".lock") || path.endsWith(".tmp")) {
+                        return;
+                    }
+                    wakeLoop.run();
+                }
+            };
+            dirObs.startWatching();
+            wakeObservers.add(dirObs);
+            FileObserver qObs = new FileObserver(queueDir.getAbsolutePath(),
+                    FileObserver.MOVED_TO | FileObserver.CLOSE_WRITE | FileObserver.CREATE) {
+                @Override
+                public void onEvent(int event, String path) {
+                    if (path != null && path.endsWith(".req")) wakeLoop.run();
+                }
+            };
+            qObs.startWatching();
+            wakeObservers.add(qObs);
+        } catch (Throwable ignored) {}
 
         // 退出时优雅恢复硬件 PA 寄存器、清理状态通知与释放 effect
         final DynamicsProcessing[] dpRef = new DynamicsProcessing[1];
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             serviceRunning.set(false);
+            wakeLoop.run();
+            for (FileObserver obs : wakeObservers) {
+                try { obs.stopWatching(); } catch (Throwable ignored) {}
+            }
             try {
                 dolbyExec.shutdown();
                 dolbyExec.awaitTermination(1500, TimeUnit.MILLISECONDS);
@@ -6825,7 +6867,10 @@ public class DynEqService {
                                 if (fDolbyRouteOk && dolby.syncAppProfile(requestedProfile)) ch = true;
                                 boolean wasStereo = dolby.stereoVerified;
                                 dolby.syncStereo(stereoAllowed, probe.audioManager);
-                                if (ch || wasStereo != dolby.stereoVerified) dolbyDirty.set(true);
+                                if (ch || wasStereo != dolby.stereoVerified) {
+                                    dolbyDirty.set(true);
+                                    wakeLoop.run();
+                                }
                             } catch (Throwable t) {
                                 log("dolby worker error: " + t.getClass().getSimpleName() + ": " + t.getMessage());
                             } finally {
@@ -7163,7 +7208,14 @@ public class DynEqService {
                 log("loop error: " + t.getClass().getSimpleName() + ": " + t.getMessage());
             }
             long sleepMs = (!interactive && !musicActive && !stateChanged && !dolbyChanged) ? 1000L : 400L;
-            try { Thread.sleep(sleepMs); } catch (Throwable ignored) {}
+            try {
+                synchronized (loopWakeLock) {
+                    if (!loopWakePending.getAndSet(false)) {
+                        loopWakeLock.wait(sleepMs);
+                    }
+                    loopWakePending.set(false);
+                }
+            } catch (Throwable ignored) {}
         }
     }
 }

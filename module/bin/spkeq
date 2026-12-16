@@ -35,6 +35,32 @@ eq_pids() {
       done
 }
 
+eq_pids_fast() {
+  if [ -s "$STATUS" ]; then
+    local line p=""
+    while IFS= read -r line; do
+      case "$line" in
+        *'"pid":'*)
+          p="${line#*\"pid\":}"
+          p="${p%%,*}"
+          p="${p##* }"
+          break ;;
+      esac
+    done < "$STATUS"
+    case "$p" in
+      ''|*[!0-9]*) ;;
+      *)
+        if [ -r "/proc/$p/cmdline" ] && grep -qa 'DynEqService' "/proc/$p/cmdline" 2>/dev/null; then
+          if ! grep -qaE ' --(post-notif|cancel-notif|dump-apps|set-bt-codec)' "/proc/$p/cmdline" 2>/dev/null; then
+            echo "$p"
+            return 0
+          fi
+        fi ;;
+    esac
+  fi
+  eq_pids
+}
+
 write_default_engine_conf() {
   local tmp="$EC.tmp.$$"
   cat > "$tmp" <<'EOF'
@@ -674,7 +700,16 @@ set_kv() {
 }
 
 print_conflicts_json() {
-  my_pids=" $(eq_pids | tr '\n' ' ') "
+  local lite="${1:-0}" cdir="/dev/.spkeq_cache" cfile="/dev/.spkeq_cache/conflicts" now ts
+  if [ "$lite" = "1" ] && [ -r "$cfile" ]; then
+    now=$(date +%s 2>/dev/null || echo 0)
+    ts=$(stat -c %Y "$cfile" 2>/dev/null || echo 0)
+    if [ "$now" -gt 0 ] && [ $((now - ts)) -ge 0 ] && [ $((now - ts)) -lt 20 ]; then
+      cat "$cfile"
+      return 0
+    fi
+  fi
+  my_pids=" $(eq_pids_fast | tr '\n' ' ') "
   raw_pids=$(dumpsys -t 3 media.audio_flinger 2>/dev/null | awk '
     BEGIN { in_s0 = 0; want_state = 0; enabled = 0; is_conflict_fx = 0; in_clients = 0 }
     /effects for session 0$/ {
@@ -722,7 +757,7 @@ print_conflicts_json() {
   ' | sort -u)
 
   first=1
-  printf '['
+  out='['
   for p in $raw_pids; do
     case "$my_pids" in
       *" $p "*) continue ;;
@@ -734,11 +769,15 @@ print_conflicts_json() {
       *audioserver*|*android.hardware*|*system_server*|*media.swcodec*|*com.oplus*|*com.dolby*|*org.lunaris.dolby*|*vendor.dolby*|*app_process*)
         continue ;;
     esac
-    [ "$first" -eq 0 ] && printf ','
+    [ "$first" -eq 0 ] && out="${out},"
     first=0
-    json_escape_str "$cmd"
+    out="${out}$(json_escape_str "$cmd")"
   done
-  printf ']'
+  out="${out}]"
+  if [ -w /dev ]; then
+    mkdir -p "$cdir" 2>/dev/null && printf '%s' "$out" > "$cfile.tmp.$$" 2>/dev/null && mv -f "$cfile.tmp.$$" "$cfile" 2>/dev/null || rm -f "$cfile.tmp.$$" 2>/dev/null
+  fi
+  printf '%s' "$out"
 }
 
 dolby_stack_root() {
@@ -893,7 +932,7 @@ switch_renderer() (
 )
 
 print_dolby_stack_json() {
-  local root conf mode="none"
+  local lite="${1:-0}" root conf mode="none"
   root=$(dolby_stack_root)
   conf=$(dolby_stack_conf)
   if [ "$root" = "$MODDIR" ]; then
@@ -901,18 +940,35 @@ print_dolby_stack_json() {
   elif [ -n "$root" ]; then
     mode="external"
   fi
-  local ac4_mc ac4_ims ac4_tune hrir atmos_game fix_ac3 fix_spat freeze_oplus
-  ac4_mc=$(read_stack_kv "$conf" AC4_MC 1)
-  ac4_ims=$(read_stack_kv "$conf" AC4_IMS 0)
-  ac4_tune=$(read_stack_kv "$conf" AC4_TUNE 2)
-  hrir=$(read_stack_kv "$conf" HRIR 2)
-  atmos_game=$(read_stack_kv "$conf" ATMOS_GAME 3)
-  fix_ac3=$(read_stack_kv "$conf" FIX_AC3 1)
-  local stereo_dap
-  stereo_dap=$(read_stack_kv "$conf" STEREO_DAP 0)
+  local ac4_mc=1 ac4_ims=0 ac4_tune=2 hrir=2 atmos_game=3 fix_ac3=1 stereo_dap=0 fix_spat=1 freeze_oplus=0
+  if [ -f "$conf" ]; then
+    eval "$(awk -F= '
+      /^[A-Z0-9_]+=[0-9]+/ {
+        k=$1; v=$2; sub(/[^0-9].*$/, "", v);
+        if (k=="AC4_MC") a_mc=v
+        else if (k=="AC4_IMS") a_ims=v
+        else if (k=="AC4_TUNE") a_tune=v
+        else if (k=="HRIR") a_hrir=v
+        else if (k=="ATMOS_GAME") a_ag=v
+        else if (k=="FIX_AC3") a_ac3=v
+        else if (k=="STEREO_DAP") a_sd=v
+        else if (k=="FIX_SPAT") a_fs=v
+        else if (k=="FREEZE_OPLUS") a_fo=v
+      }
+      END {
+        if (a_mc!="") print "ac4_mc=" a_mc
+        if (a_ims!="") print "ac4_ims=" a_ims
+        if (a_tune!="") print "ac4_tune=" a_tune
+        if (a_hrir!="") print "hrir=" a_hrir
+        if (a_ag!="") print "atmos_game=" a_ag
+        if (a_ac3!="") print "fix_ac3=" a_ac3
+        if (a_sd!="") print "stereo_dap=" a_sd
+        if (a_fs!="") print "fix_spat=" a_fs
+        if (a_fo!="") print "freeze_oplus=" a_fo
+      }
+    ' "$conf" 2>/dev/null)"
+  fi
   [ "$stereo_dap" = 1 ] || stereo_dap=0
-  fix_spat=$(read_stack_kv "$conf" FIX_SPAT 1)
-  freeze_oplus=$(read_stack_kv "$conf" FREEZE_OPLUS 0)
 
   local live_ims live_tune live_spat hrir_live=null ag_live=null
   live_ims=$(getprop debug.mio.dolby.ac4ims 2>/dev/null)
@@ -926,18 +982,34 @@ print_dolby_stack_json() {
   live_spat=$decoder_spat
   case "$live_spat" in 0|1|2|3) ;; *) live_spat=0 ;; esac
 
-  if [ -n "$root" ] && [ -x "$root/hrir.sh" ]; then
-    hrir_out=$("$root/hrir.sh" status 2>/dev/null)
-    set -- $hrir_out
-    if [ "$1" = "hrircfg" ]; then
-      case "$3" in 0|1|2|3) hrir_live="$3" ;; esac
+  local cdir="/dev/.spkeq_cache" scfile="/dev/.spkeq_cache/stack_live" cache_hit=0 now ts
+  if [ "$lite" = "1" ] && [ -r "$scfile" ]; then
+    now=$(date +%s 2>/dev/null || echo 0)
+    ts=$(stat -c %Y "$scfile" 2>/dev/null || echo 0)
+    if [ "$now" -gt 0 ] && [ $((now - ts)) -ge 0 ] && [ $((now - ts)) -lt 30 ]; then
+      read -r hrir_live ag_live < "$scfile" 2>/dev/null
+      case "$hrir_live" in 0|1|2|3|null) ;; *) hrir_live=null ;; esac
+      case "$ag_live" in 0|1|2|3|null) ;; *) ag_live=null ;; esac
+      cache_hit=1
     fi
   fi
-  if [ -n "$root" ] && [ -x "$root/atmosgame.sh" ]; then
-    ag_out=$("$root/atmosgame.sh" status 2>/dev/null)
-    set -- $ag_out
-    if [ "$1" = "atmosgame" ]; then
-      case "$3" in 0|1|2|3) ag_live="$3" ;; esac
+  if [ "$cache_hit" = 0 ]; then
+    if [ -n "$root" ] && [ -x "$root/hrir.sh" ]; then
+      hrir_out=$("$root/hrir.sh" status 2>/dev/null)
+      set -- $hrir_out
+      if [ "$1" = "hrircfg" ]; then
+        case "$3" in 0|1|2|3) hrir_live="$3" ;; esac
+      fi
+    fi
+    if [ -n "$root" ] && [ -x "$root/atmosgame.sh" ]; then
+      ag_out=$("$root/atmosgame.sh" status 2>/dev/null)
+      set -- $ag_out
+      if [ "$1" = "atmosgame" ]; then
+        case "$3" in 0|1|2|3) ag_live="$3" ;; esac
+      fi
+    fi
+    if [ -w /dev ]; then
+      mkdir -p "$cdir" 2>/dev/null && printf '%s %s\n' "$hrir_live" "$ag_live" > "$scfile.tmp.$$" 2>/dev/null && mv -f "$scfile.tmp.$$" "$scfile" 2>/dev/null || rm -f "$scfile.tmp.$$" 2>/dev/null
     fi
   fi
 
@@ -974,8 +1046,10 @@ print_dolby_stack_json() {
 }
 
 cmd_get() {
+  local lite=0
+  [ "$1" = "--lite" ] && lite=1
   ensure_engine_conf
-  pids=$(eq_pids)
+  pids=$(eq_pids_fast)
   running="false"
   [ -n "$pids" ] && running="true"
   off="false"
@@ -983,52 +1057,231 @@ cmd_get() {
   alldev="false"
   [ -f "$ALLDEV" ] && alldev="true"
 
-  printf '{\n'
-  printf '  "running": %s,\n' "$running"
-  printf '  "pids": "%s",\n' "$(echo "$pids" | tr '\n' ' ' | sed 's/ *$//')"
-  printf '  "masterOff": %s,\n' "$off"
-  printf '  "allDevices": %s,\n' "$alldev"
-  printf '  "modDir": '
-  json_escape_str "$MODDIR"
-  printf ',\n'
-  if [ -s "$STATUS" ]; then
-    printf '  "status": '
-    cat "$STATUS"
-    printf ',\n'
-  else
-    printf '  "status": null,\n'
+  local root mode="none" conf ext_conflict="false" backend_key="" preinit="" health="unknown"
+  local b_bound="" b_boot="" conflicts_val="[]" hrir_live="null" ag_live="null"
+  local cdir="/dev/.spkeq_cache" cfile="/dev/.spkeq_cache/conflicts" scfile="/dev/.spkeq_cache/stack_live"
+  root=$(dolby_stack_root)
+  conf=$(dolby_stack_conf)
+  if [ "$root" = "$MODDIR" ]; then
+    mode="integrated"
+  elif [ -n "$root" ]; then
+    mode="external"
   fi
-  printf '  "engineConf": '
-  json_escape_file "$EC"
-  printf ',\n  "customConf": '
-  json_escape_file "$CONF"
-  printf ',\n  "hpConf": '
-  json_escape_file "$HP_CONF"
-  printf ',\n  "customMbc": '
-  json_escape_file "$MBC"
-  printf ',\n  "slots": '
-  print_slots_json
-  printf ',\n  "appRules": '
-  print_app_rules_json
-  printf ',\n  "conflicts": '
-  print_conflicts_json
-  printf ',\n  "dolbyStack": '
-  print_dolby_stack_json
-  printf ',\n  "logs": '
-  if [ -f "$LOG" ]; then
-    tail -n 30 "$LOG" | awk '
-      BEGIN { ORS=""; printf "\"" }
-      {
-        gsub(/\\/, "&&"); gsub(/"/, "\\\""); gsub(/\r/, ""); gsub(/\t/, "\\t"); gsub(/[\001-\010\013\014\016-\037]/, "")
-        if (NR > 1) printf "\\n"
-        printf "%s", $0
+  if [ "$mode" = "integrated" ] && [ -d "/data/adb/modules/dolby_pjz110_fix" ] && [ ! -e "/data/adb/modules/dolby_pjz110_fix/disable" ]; then
+    ext_conflict="true"
+  fi
+  if [ -r "$MODDIR/backend" ]; then
+    IFS=: read -r backend_key _ < "$MODDIR/backend" 2>/dev/null
+  fi
+  case "$backend_key" in
+    nomount|magic-mount-rs|magic-mount|hybrid-mount|overlayfs) ;;
+    '') [ -d /data/adb/modules/nomount ] && backend_key=nomount || backend_key=unknown ;;
+    *) backend_key=unknown ;;
+  esac
+  if [ "$mode" = integrated ]; then
+    [ -r "$MODDIR/preinit-path" ] && read -r preinit < "$MODDIR/preinit-path" 2>/dev/null
+    case "$preinit" in
+      /metadata/vold/ksu/spk_eq_master|/metadata/watchdog/ksu/spk_eq_master|/metadata/ksu/spk_eq_master)
+        if [ -f "$preinit/blocked" ]; then health=blocked
+        else
+          [ -r "$preinit/bound" ] && read -r b_bound < "$preinit/bound" 2>/dev/null
+          [ -r /proc/sys/kernel/random/boot_id ] && read -r b_boot < /proc/sys/kernel/random/boot_id 2>/dev/null
+          if [ "$b_bound" != "$b_boot" ]; then health=inactive
+          elif [ -f "$preinit/boot_try" ]; then health=checking
+          else health=ready; fi
+        fi ;;
+    esac
+  fi
+
+  if [ "$lite" = "1" ] && [ -r "$cfile" ]; then
+    read -r conflicts_val < "$cfile" 2>/dev/null
+    case "$conflicts_val" in \[*\]) ;; *) conflicts_val="[]" ;; esac
+  else
+    conflicts_val=$(print_conflicts_json 0)
+  fi
+
+  if [ "$lite" = "1" ] && [ -r "$scfile" ]; then
+    read -r hrir_live ag_live < "$scfile" 2>/dev/null
+    case "$hrir_live" in 0|1|2|3|null) ;; *) hrir_live=null ;; esac
+    case "$ag_live" in 0|1|2|3|null) ;; *) ag_live=null ;; esac
+  else
+    if [ -n "$root" ] && [ -x "$root/hrir.sh" ]; then
+      hrir_out=$("$root/hrir.sh" status 2>/dev/null)
+      set -- $hrir_out
+      if [ "$1" = "hrircfg" ]; then
+        case "$3" in 0|1|2|3) hrir_live="$3" ;; esac
+      fi
+    fi
+    if [ -n "$root" ] && [ -x "$root/atmosgame.sh" ]; then
+      ag_out=$("$root/atmosgame.sh" status 2>/dev/null)
+      set -- $ag_out
+      if [ "$1" = "atmosgame" ]; then
+        case "$3" in 0|1|2|3) ag_live="$3" ;; esac
+      fi
+    fi
+    if [ -w /dev ]; then
+      mkdir -p "$cdir" 2>/dev/null && printf '%s %s\n' "$hrir_live" "$ag_live" > "$scfile.tmp.$$" 2>/dev/null && mv -f "$scfile.tmp.$$" "$scfile" 2>/dev/null || rm -f "$scfile.tmp.$$" 2>/dev/null
+    fi
+  fi
+
+  pids_clean=""
+  for p in $pids; do
+    [ -n "$pids_clean" ] && pids_clean="$pids_clean $p" || pids_clean="$p"
+  done
+
+  (getprop 2>/dev/null || true) | awk \
+    -v running="$running" -v pids="$pids_clean" -v off="$off" -v alldev="$alldev" \
+    -v moddir="$MODDIR" -v f_status="$STATUS" -v f_ec="$EC" -v f_conf="$CONF" \
+    -v f_hp="$HP_CONF" -v f_mbc="$MBC" -v f_sidx="$SLOTS_IDX" -v d_slots="$SLOTS_DIR" \
+    -v f_rules="$APP_RULES" -v f_stack="$conf" -v f_log="$LOG" \
+    -v conflicts_val="$conflicts_val" -v backend_key="$backend_key" -v mode="$mode" \
+    -v ext_conflict="$ext_conflict" -v hrir_live="$hrir_live" -v ag_live="$ag_live" \
+    -v health="$health" '
+    function jesc(s) {
+      gsub(/\\/, "&&", s)
+      gsub(/"/, "\\\"", s)
+      gsub(/\r/, "", s)
+      gsub(/\t/, "\\t", s)
+      gsub(/[\001-\010\013\014\016-\037]/, "", s)
+      return "\"" s "\""
+    }
+    function read_jfile(path,    ln, out, first) {
+      out = ""; first = 1
+      while ((getline ln < path) > 0) {
+        gsub(/\\/, "&&", ln); gsub(/"/, "\\\"", ln); gsub(/\r/, "", ln)
+        gsub(/\t/, "\\t", ln); gsub(/[\001-\010\013\014\016-\037]/, "", ln)
+        if (!first) out = out "\\n"
+        first = 0; out = out ln
       }
-      END { printf "\"" }
-    '
-  else
-    printf '""'
-  fi
-  printf '\n}\n'
+      close(path)
+      return "\"" out "\""
+    }
+    /^\[debug\.mio\.dolby\./ || /^\[init\.svc\.mio-dolby-spat\]/ {
+      split($0, a, "\\]: \\[")
+      k = substr(a[1], 2)
+      v = a[2]
+      sub(/\]\r?$/, "", v)
+      props[k] = v
+    }
+    END {
+      printf "{\n"
+      printf "  \"running\": %s,\n", running
+      printf "  \"pids\": %s,\n", jesc(pids)
+      printf "  \"masterOff\": %s,\n", off
+      printf "  \"allDevices\": %s,\n", alldev
+      printf "  \"modDir\": %s,\n", jesc(moddir)
+      st = ""; st_any = 0
+      while ((getline ln < f_status) > 0) {
+        st = st (st_any ? "\n" : "") ln
+        st_any = 1
+      }
+      close(f_status)
+      if (st_any) printf "  \"status\": %s,\n", st
+      else printf "  \"status\": null,\n"
+
+      printf "  \"engineConf\": %s,\n", read_jfile(f_ec)
+      printf "  \"customConf\": %s,\n", read_jfile(f_conf)
+      printf "  \"hpConf\": %s,\n", read_jfile(f_hp)
+      printf "  \"customMbc\": %s,\n", read_jfile(f_mbc)
+
+      printf "  \"slots\": ["
+      sfirst = 1
+      while ((getline ln < f_sidx) > 0) {
+        if (ln == "") continue
+        n = split(ln, f, "\t")
+        sid = f[1]; sname = (n >= 2 && f[2] != "") ? f[2] : sid
+        if (sid !~ /^s[0-9]+$/) continue
+        if (!sfirst) printf ","
+        sfirst = 0
+        printf "{\"id\":\"%s\",\"name\":%s,\"conf\":%s}", sid, jesc(sname), read_jfile(d_slots "/" sid ".conf")
+      }
+      close(f_sidx)
+      printf "],\n"
+
+      printf "  \"appRules\": ["
+      rfirst = 1
+      while ((getline ln < f_rules) > 0) {
+        n = split(ln, f, "\t")
+        pkg = f[1]
+        if (pkg == "" || substr(pkg,1,1) == "#") continue
+        if (pkg !~ /^[a-zA-Z0-9._]+$/ || pkg ~ /\.\./ || substr(pkg,1,1) == "." || substr(pkg,length(pkg),1) == ".") continue
+        tgt = f[2]; fm = f[3]
+        if (fm != "10" && fm != "20" && fm != "40") fm = "0"
+        lbl = (f[4] != "") ? f[4] : pkg
+        vp = (f[5] ~ /^[0-9]+$/ && f[5]+0 <= 100) ? f[5]+0 : -1
+        mm = (f[6] == "standard" || f[6] == "night" || f[6] == "cinema") ? f[6] : ""
+        bm = (f[7] == "lowlat" || f[7] == "hires") ? f[7] : ""
+        dp = (f[8] ~ /^[0-7]$/) ? f[8]+0 : -1
+        if (!rfirst) printf ","
+        rfirst = 0
+        printf "{\"pkg\":%s,\"target\":%s,\"frameMs\":%s,\"label\":%s,\"volPct\":%d,\"mbcMode\":%s,\"btMode\":%s,\"dapProfile\":%d}", jesc(pkg), jesc(tgt), fm, jesc(lbl), vp, jesc(mm), jesc(bm), dp
+      }
+      close(f_rules)
+      printf "],\n"
+
+      printf "  \"conflicts\": %s,\n", conflicts_val
+
+      ac4_mc=1; ac4_ims=0; ac4_tune=2; hrir=2; atmos_game=3; fix_ac3=1; stereo_dap=0; fix_spat=1; freeze_oplus=0
+      while ((getline ln < f_stack) > 0) {
+        if (ln ~ /^[A-Z0-9_]+=[0-9]+/) {
+          eq = index(ln, "=")
+          k = substr(ln, 1, eq - 1)
+          v = substr(ln, eq + 1)
+          sub(/[^0-9].*$/, "", v)
+          if (k == "AC4_MC") ac4_mc = v
+          else if (k == "AC4_IMS") ac4_ims = v
+          else if (k == "AC4_TUNE") ac4_tune = v
+          else if (k == "HRIR") hrir = v
+          else if (k == "ATMOS_GAME") atmos_game = v
+          else if (k == "FIX_AC3") fix_ac3 = v
+          else if (k == "STEREO_DAP") stereo_dap = v
+          else if (k == "FIX_SPAT") fix_spat = v
+          else if (k == "FREEZE_OPLUS") freeze_oplus = v
+        }
+      }
+      close(f_stack)
+      if (stereo_dap != 1) stereo_dap = 0
+
+      live_ims = props["debug.mio.dolby.ac4ims"]
+      if (live_ims != "0" && live_ims != "1") live_ims = "null"
+      live_tune = props["debug.mio.dolby.ac4tune"]
+      if (live_tune !~ /^[0-3]$/) live_tune = "null"
+      raw_mc = props["debug.mio.dolby.ac4mc"]
+      live_mc = (raw_mc == "12") ? "1" : ((raw_mc == "0" || raw_mc == "") ? "0" : "null")
+      dec_spat = props["debug.mio.dolby.spat"]
+      if (dec_spat !~ /^[0-3]$/) dec_spat = "null"
+      live_spat = (dec_spat ~ /^[0-3]$/) ? dec_spat : "0"
+      monitor = "false"
+      if (mode == "integrated") {
+        if (props["init.svc.mio-dolby-spat"] == "running") {
+          monitor = "true"
+          rnd = props["debug.mio.dolby.render"]
+          if (rnd ~ /^[0-3]$/) live_spat = rnd
+        } else {
+          live_spat = "0"
+        }
+      }
+      printf "  \"dolbyStack\": {\"mountBackend\":\"%s\",\"mode\":\"%s\",\"extConflict\":%s,\"ac4Mc\":%s,\"ac4Ims\":%s,\"ac4Tune\":%s,\"hrir\":%s,\"hrirLive\":%s,\"atmosGame\":%s,\"atmosGameLive\":%s,\"spatState\":%s,\"fixAc3\":%s,\"stereoDap\":%s,\"fixSpat\":%s,\"freezeOplus\":%s,\"ac4DecoderSpat\":%s,\"ac4McLive\":%s,\"ac4ImsLive\":%s,\"ac4TuneLive\":%s,\"bootHealth\":\"%s\",\"spatMonitor\":%s},\n",
+        backend_key, mode, ext_conflict, ac4_mc, ac4_ims, ac4_tune, hrir, hrir_live, atmos_game, ag_live, live_spat, fix_ac3, stereo_dap, fix_spat, freeze_oplus, dec_spat, live_mc, live_ims, live_tune, health, monitor
+
+      lcnt = 0
+      while ((getline ln < f_log) > 0) {
+        lbuf[lcnt % 30] = ln
+        lcnt++
+      }
+      close(f_log)
+      printf "  \"logs\": \""
+      lstart = (lcnt > 30) ? (lcnt - 30) : 0
+      for (li = lstart; li < lcnt; li++) {
+        ln = lbuf[li % 30]
+        gsub(/\\/, "&&", ln); gsub(/"/, "\\\"", ln); gsub(/\r/, "", ln)
+        gsub(/\t/, "\\t", ln); gsub(/[\001-\010\013\014\016-\037]/, "", ln)
+        if (li > lstart) printf "\\n"
+        printf "%s", ln
+      }
+      printf "\"\n}\n"
+    }
+  '
 }
 
 cmd="$1"
@@ -1036,7 +1289,7 @@ shift 2>/dev/null || true
 
 case "$cmd" in
   get)
-    cmd_get
+    cmd_get "$1"
     ;;
   pose-check)
     [ "$(getprop ro.product.model)" = PJZ110 ] && [ "$(getprop ro.build.version.sdk)" = 37 ] || exit 2
@@ -1091,6 +1344,7 @@ case "$cmd" in
         ;;
       set)
         [ $# -ge 2 ] || { echo "Usage: spkeq dolby-stack set <key> <val>"; exit 1; }
+        rm -f /dev/.spkeq_cache/stack_live 2>/dev/null
         sk="$1"; sv="$2"
         conf=$(dolby_stack_conf)
         root=$(dolby_stack_root)
@@ -1362,8 +1616,12 @@ case "$cmd" in
     base="$q/${ts}-$$"
     printf '%s=%s\n' "$dk" "$dv" > "$base.tmp" && mv "$base.tmp" "$base.req" || exit 1
     i=0
-    while [ ! -f "$base.ack" ] && [ "$i" -lt 160 ]; do
-      sleep 0.05 2>/dev/null || sleep 1
+    while [ ! -f "$base.ack" ] && [ "$i" -lt 168 ]; do
+      if [ "$i" -lt 10 ]; then
+        sleep 0.02 2>/dev/null || sleep 1
+      else
+        sleep 0.05 2>/dev/null || sleep 1
+      fi
       i=$((i + 1))
     done
     if [ ! -f "$base.ack" ]; then
@@ -1417,7 +1675,7 @@ case "$cmd" in
     sleep 0.4
     : > "$D/bt_refresh.flag"
     chmod 644 "$D/bt_refresh.flag" 2>/dev/null
-    (sleep 1.1; : > "$D/bt_refresh.flag"; chmod 644 "$D/bt_refresh.flag" 2>/dev/null) >/dev/null 2>&1 &
+    (sleep 1.1; : > "$D/bt_refresh.flag"; chmod 644 "$D/bt_refresh.flag" 2>/dev/null) </dev/null >/dev/null 2>&1 &
     echo "$out"
     [ "$rc" -eq 0 ] || exit 1
     ;;
