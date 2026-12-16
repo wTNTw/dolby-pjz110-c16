@@ -543,20 +543,26 @@ html.theme-anim, html.theme-anim body {
 /* 7 段对数频区标注条 */
 .zone-strip {
   display: flex;
-  padding: 5px 12px 5px 34px;
+  align-items: center;
+  padding: 5px 14px 5px 34px;
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-top: none;
   border-radius: 0 0 11px 11px;
-  font-size: 9px;
+  font-size: 8.5px;
   color: var(--text-3);
   font-weight: 500;
-  letter-spacing: -0.04em;
+  letter-spacing: -0.02em;
 }
 .zone-strip span {
   text-align: center;
   white-space: nowrap;
-  overflow: visible;
+  overflow: hidden;
+  padding: 0 1px;
+  line-height: 1.2;
+}
+.zone-strip span + span {
+  border-left: 1px solid var(--border);
 }
 
 /* ==================== 自定义槽位：MOONDROP 调音工作台 ==================== */
@@ -2438,7 +2444,7 @@ body.modal-open { overflow: hidden; }
   .dolby-pair { grid-template-columns: 1fr; }
 }
 @media (max-width: 380px) {
-  .zone-strip { padding: 5px 8px 5px 28px; font-size: 8.5px; }
+  .zone-strip { padding: 5px 10px 5px 28px; font-size: 8px; }
   .seg { padding: 6px 4px; font-size: 11px; }
 }
 
@@ -2604,11 +2610,16 @@ html, body { max-width: 100%; overflow-x: hidden; }
   scrollbar-width: thin;
 }
 .geq-rack .geq-col {
-  flex: 0 0 45px;
+  flex: 0 0 46px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+}
+.geq-freq {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  letter-spacing: -0.02em;
 }
 .geq-rack .geq-val {
   font-size: 10px;

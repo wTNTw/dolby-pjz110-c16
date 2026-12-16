@@ -952,7 +952,7 @@
   }
 
   /* ========================================================= Canvas 坐标与 MOONDROP 精密绘制 */
-  var PAD = { l: 34, r: 12, t: 15, b: 22 };
+  var PAD = { l: 34, r: 14, t: 15, b: 22 };
   var F_MIN = 20, F_MAX = 20000;
   var LOG_MIN = Math.log10(F_MIN), LOG_MAX = Math.log10(F_MAX);
 
@@ -1134,23 +1134,33 @@
       ctx.stroke();
     });
 
-    // 2) 主垂直对数网格与刻度
-    ctx.font = '9.5px ui-monospace, Menlo, monospace';
+    // 2) 主垂直对数网格与刻度（精确防撞间距，避免 10k / 20k 粘连）
+    var tickFontPx = (g.w < 400) ? 9 : 9.5;
+    ctx.font = tickFontPx + 'px ui-monospace, Menlo, monospace';
     ctx.fillStyle = cText;
-    ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
+    var lastTickRight = -1e9;
     MAJOR_TICKS.forEach(function (t, idx) {
       var x = Math.round(xOf(t[0], g)) + 0.5;
+      var isFirst = (idx === 0);
+      var isLast = (idx === MAJOR_TICKS.length - 1);
       ctx.beginPath();
-      ctx.strokeStyle = (idx === 0 || idx === MAJOR_TICKS.length - 1) ? cMajor : cMajor;
-      ctx.setLineDash((idx === 0) ? [] : [3, 3]);
+      ctx.strokeStyle = cMajor;
+      ctx.setLineDash(isFirst ? [] : [3, 3]);
       ctx.moveTo(x, PAD.t);
       ctx.lineTo(x, PAD.t + g.ph);
       ctx.stroke();
-      // 窄屏统一去掉 Hz 后缀保持间距清爽一致
-      ctx.textAlign = (idx === 0) ? 'left' : (idx === MAJOR_TICKS.length - 1 ? 'right' : 'center');
       var lbl = (g.w < 440) ? t[1].replace('Hz', '') : t[1];
-      ctx.fillText(lbl, x, PAD.t + g.ph + 5);
+      var w = ctx.measureText(lbl).width;
+      var lx = isLast ? (g.w - 4) : x;
+      var leftEdge = isFirst ? lx : (isLast ? (lx - w) : (lx - w * 0.5));
+      if (!isFirst && !isLast && leftEdge < lastTickRight + 6) return;
+      if (isLast && leftEdge < lastTickRight + 6) {
+        lx = Math.min(g.w - 2, lastTickRight + 6 + w);
+      }
+      ctx.textAlign = isFirst ? 'left' : (isLast ? 'right' : 'center');
+      ctx.fillText(lbl, lx, PAD.t + g.ph + 5);
+      lastTickRight = isFirst ? (lx + w) : (isLast ? lx : (lx + w * 0.5));
     });
 
     // 3) 水平 dB 虚线网格与刻度
@@ -3014,7 +3024,7 @@
 
     var dot = $('statusDot'), pBtn = $('btnMaster'), abBtn = $('btnAB');
     var isNativeLive = (st.activeEngine === 'native_iir');
-    var nativeName = st.limEnabled === false ? '原生 IIR · 限幅关闭' : '原生 IIR · 前瞻 1.5 ms';
+    var nativeName = st.limEnabled === false ? '原生 IIR · 限幅关闭' : '原生 IIR · 1.5 ms';
     if (st.nativeFlow === 'stalled') nativeName += ' · 帧计数停滞';
     if (st.nativeFlow === 'processing') nativeName += ' · 处理中';
     var engShort = isNativeLive ? nativeName : ('系统兼容 · ' + (st.effectiveFrameMs || st.frameMs || 20) + ' ms');
