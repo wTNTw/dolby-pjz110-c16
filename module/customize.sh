@@ -15,7 +15,11 @@ ui_print "━━━━━━━━━━━━━━━━━━━━━━━�
 ui_print " "
 
 # 1. 环境与设备前置校验
-[ "$KSU" = true ] || abort '只支持 KernelSU / SukiSU'
+if [ "$APATCH" = true ]; then
+  ui_print "  APatch 缺少本包依赖的 KernelSU initrc 早期服务注册接口"
+  abort "APatch 暂不支持，Magic Mount RS 仅负责挂载。卸载旧版无法解决此问题"
+fi
+[ "$KSU" = true ] || abort '需要提供 ksud initrc 的 KernelSU / SukiSU，单独更换元模块无效'
 /data/adb/ksud initrc --help >/dev/null 2>&1 || abort '当前 KernelSU 版本不支持 initrc'
 [ -x "$BB" ] || abort '缺少 KernelSU busybox'
 [ "$(getprop ro.product.model)" = PJZ110 ] || abort '只支持一加 13（PJZ110）'
@@ -42,23 +46,60 @@ if [ ! -f "$MODPATH/spk-eq.dex" ] || [ ! -f "$MODPATH/bin/spkeq" ] || { [ ! -f "
   abort "! 安装包不完整，已终止刷入"
 fi
 
+# Missing or truncated manifests must fail before any preinit or config writes.
+awk -F "$tab" 'NF!=4 || $1!="system"$2 || $3!~/^[0-9]+$/ || seen[$2]++ {bad=1}
+    END{exit (bad || NR!=64)}' "$M/files.tsv" || abort "载荷清单缺失或损坏"
+awk -F "$tab" 'NF!=5 || length($3)!=64 || length($4)!=64 || seen[$2]++ {bad=1}
+    END{exit (bad || NR!=2)}' "$M/early/vintf.tsv" || abort "VINTF 清单缺失或损坏"
+
 sha() { set -- $(sha256sum "$1" 2>/dev/null); echo "$1"; }
 
 # 2. 检查 system_ext/lib64 同名库冲突
+prev="/data/adb/modules/$ID"
+old_backend=
+if [ -f "$prev/module.prop" ] && grep -qx "id=$ID" "$prev/module.prop"; then
+  [ ! -e "$prev/remove" ] || abort "旧版已标记卸载，请先在管理器撤销卸载再覆盖"
+  old_backend=$(cat "$prev/backend" 2>/dev/null)
+  if [ -z "$old_backend" ] && [ ! -e "$prev/backend" ] &&
+      grep -q '^version=v4[.]0[.][0-9][0-9]*$' "$prev/module.prop"; then
+    old_backend=nomount
+  fi
+  ui_print "  检测到同 ID 旧版，正在核验覆盖安装条件"
+fi
+
+# Only trust an exact entry in the installed manifest and an identical live file.
+old_payload() {
+  local path real
+  [ -n "$old_backend" ] && [ "$old_backend" = "$backend" ] || return 1
+  [ -f "$prev/files.tsv" ] && [ ! -L "$prev/files.tsv" ] || return 1
+  awk -v s="$1" -v t="$2" '$1==s && $2==t {found=1} END{exit !found}' "$prev/files.tsv" || return 1
+  for path in "$prev/$1" "$prev$2"; do
+    [ -f "$path" ] && [ ! -L "$path" ] || continue
+    real=$(readlink -f "$path") || continue
+    case "$real" in "$prev/$1"|"$prev$2") cmp -s "$path" "$2" && return 0 ;; esac
+  done
+  return 1
+}
 rules=
-if ! meta_static; then rules=$("$NM_DIR/bin/nm" rule list 2>/dev/null); fi
+if ! meta_static; then rules=$("$NM_DIR/bin/nm" rule list 2>/dev/null) || rules=; fi
+reused=0
 while IFS="$tab" read -r source target size label; do
   [ -f "$MODPATH/$source" ] && [ "$(stat -c %s "$MODPATH/$source")" = "$size" ] || abort "载荷与开机清单不一致：$source"
   case "$target" in /system_ext/lib64/*/*) continue ;; /system_ext/lib64/*) ;; *) continue ;; esac
   [ -e "$target" ] || continue
-  if meta_static; then
-    prev="/data/adb/modules/$ID"
-    [ "$(cat "$prev/backend" 2>/dev/null)" = "$backend" ] && [ -f "$prev/$source" ] &&
-        [ ! -L "$prev/$source" ] && cmp -s "$prev/$source" "$target" && continue
-    abort "无法确认同名库归属：$target"
+  if ! meta_static; then
+    owner=$(printf '%s\n' "$rules" | awk -v t="$target" '$1==t && $2=="->" {print $3}')
+    case "$owner" in
+      "$prev/$source"|"$prev$target") continue ;;
+      "") ;;
+      *) abort "其他 NoMount 规则占用：$target" ;;
+    esac
   fi
-  echo "$rules" | grep -qF "$target -> /data/adb/modules/$ID/" || abort "系统里已有同名库：$target"
+  old_payload "$source" "$target" || abort "同名库无法核实为本模块旧版：$target，请提供安装日志与元模块版本"
+  reused=$((reused+1))
 done < "$MODPATH/files.tsv"
+
+[ "$reused" = 0 ] || ui_print "  已核实 $reused 个旧版同名库，允许覆盖"
 
 # 3. 校验 VINTF 清单与 audio_effects_config.xml
 while IFS="$tab" read -r source target stock ours label; do
@@ -75,8 +116,9 @@ else
 fi
 
 # 保留用户此前切换的系统空间音频渲染器偏好（oplus.xml 与 dolby.xml 字节数一致，不影响 gate.sh）
-if [ -f "/data/adb/modules/$ID/system/odm/etc/audio_effects_config.xml" ] \
-   && grep -qF "libOplusSpatializerAidl_DKY.so" "/data/adb/modules/$ID/system/odm/etc/audio_effects_config.xml" \
+old_xml="$prev/system/odm/etc/audio_effects_config.xml"
+[ -f "$old_xml" ] || old_xml="$prev/odm/etc/audio_effects_config.xml"
+if [ -f "$old_xml" ] && grep -qF "libOplusSpatializerAidl_DKY.so" "$old_xml" \
    && [ -f "$MODPATH/bin/oplus.xml" ]; then
   cp -f "$MODPATH/bin/oplus.xml" "$MODPATH/system/odm/etc/audio_effects_config.xml"
   ui_print "  ✓ 已保留原厂系统空间音频渲染器偏好"
@@ -93,6 +135,13 @@ done
 
 if meta_static; then
   mkdir -p "$M/.runtime" || abort "暂存失败"
+  # Keep a pending renderer choice even when the old XML is not switched yet.
+  if [ "$old_backend" = "$backend" ] && [ -f "$prev/.runtime/renderer" ]; then
+    choice=$(cat "$prev/.runtime/renderer")
+    case "$choice" in
+      dolby|oplus) echo "$choice" > "$M/.runtime/renderer" || abort "无法保留渲染器选择" ;;
+    esac
+  fi
   case "$backend" in
     overlayfs:*)
       meta_stage || abort "镜像内容生成失败，请检查原厂文件"

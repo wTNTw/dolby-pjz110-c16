@@ -1,6 +1,6 @@
 id=spk_eq_master
 name=一加13 全场景杜比 + 扬声器精校
 version=v4.1
-versionCode=450
+versionCode=451
 author=600斤的立子
 description=一加13 (PJZ110 / Android 17) 一体化 NoMount 音频模块：内置完整杜比全景声/AC-4/游戏杜比/HRIR头部模型栈 + 原生1.5ms扬声器时域精校引擎 + 统一 WebUI 调音台（免装第三方杜比 App）。
