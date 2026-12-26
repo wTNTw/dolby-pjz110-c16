@@ -9,11 +9,29 @@ SRC_SHA = '6a3af66bb7e6a013d1feb50f9495186587e403e641ee98c4b7daa06c6b6eb86d'
 MOD = os.path.join(HERE, 'module')
 DIST = os.path.join(HERE, 'dist')
 STOCK = {  # 2026-12-26 从 PJZ110_16.0.10.501(CN01)（ColorOS 16 / Android 16）读到的原文件校验值
-    # /system_ext/etc/vintf/manifest.xml：本机已是较新格式（vendor-ndk 30-34 + hidl max-level），不再替换，只替换 clearkey 清单
+    '/system_ext/etc/vintf/manifest.xml': '6a0ba8db62519cc63ad78c9aa9b5227c4007a6e8617152aeb88d6f1762a95b48',
     '/vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml': '287c7bb198db160e2f2f43f2ad8e252e45994232b9e49defeb7f435de00592e0',
     '/odm/etc/audio_effects_config.xml': 'f80ad6eff3f9ea5de7e7500ba8159df2d02052b37d031d8f35e1475603664eea',
 }
+# 音效核心 libswdap.so 必须连接 HIDL DMS；AIDL DMS 只负责另一条链路。
+FRAMEWORK_MANIFEST = '/system_ext/etc/vintf/manifest.xml'
+
+
+def framework_manifest():
+    path = os.path.join(HERE, 'stock', 'system_ext_manifest_16.0.10.501.xml')
+    with open(path, 'rb') as f:
+        stock = f.read()
+    if sha(stock) != STOCK[FRAMEWORK_MANIFEST]:
+        raise ValueError('system_ext 清单不是 PJZ110 16.0.10.501 原厂版本')
+    # 仅开放 manager；保留 token 的 max-level 和所有 vendor-ndk 声明。
+    manager = b'<hal format="hidl" max-level="8">\n        <name>android.hidl.manager</name>'
+    if stock.count(manager) != 1:
+        raise ValueError('未找到唯一的 HIDL manager 声明')
+    return stock.replace(manager, manager.replace(b' max-level="8"', b''))
+
+
 VINTF = [
+    ('vintf/system_ext.xml', None, FRAMEWORK_MANIFEST, 'u:object_r:system_file:s0'),
     ('vintf/clearkey.xml', 'early/vintf/vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml', '/vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml', 'u:object_r:vendor_configs_file:s0'),
 ]
 PLAYER = os.path.join(HERE, 'stock', 'liboplusmediaplayerservice.so')  # 手机原文件，只用来核对，不进包
@@ -413,7 +431,8 @@ def main():
     out['labels.tsv'] = ''.join(f'{s}\t{m}\t{l}\n' for s, t, n, m, l in rows).encode()
     v = ''
     for name, src, target, label in VINTF:
-        b = z.read(src); out['early/' + name] = b
+        b = framework_manifest() if target == FRAMEWORK_MANIFEST else z.read(src)
+        out['early/' + name] = b
         v += f'{name}\t{target}\t{STOCK[target]}\t{sha(b)}\t{label}\n'
     out['early/vintf.tsv'] = v.encode()
     out['stock.conf'] = f"EFFECTS_STOCK={STOCK['/odm/etc/audio_effects_config.xml']}\nEFFECTS_OURS={sha(out['system/odm/etc/audio_effects_config.xml'])}\n".encode()

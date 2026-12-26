@@ -1,5 +1,11 @@
 # 更新修复日志
 
+## 1.7.5：恢复 ColorOS 16 的杜比音效控制链路
+- 1.7.4 上均衡器、高音和音量均衡写入均失败（音效 HAL 返回 -19，App 报 -4）：`libswdap.so` 需要 HIDL DMS，不能由 AIDL 解码服务替代。
+- 使用 PJZ110 16.0.10.501 原厂 `system_ext` 清单，校验后仅移除 `android.hidl.manager` 的 `max-level="8"`，保留 token 限制和 vendor-ndk 30–34。与 clearkey 一起通过双清单校验、换接与回退。
+- 仅在 hwservicemanager 运行时启动 HIDL DMS；恢复服务监控，稳定性检查纳入两种 DMS 和 hwservicemanager。不修改 App、音效库或解码器。
+- PJZ110 真机更新重启验收：两份清单换接成功、HIDL 与 AIDL DMS 均已注册、六个服务稳定。用户复测预设切换并保持、高音增强和音量均衡均正常，复测日志未再出现 -19 / -4。离线模拟 267 项通过。
+
 ## 1.7.4：移植到 PJZ110 ColorOS 16 / Android 16（SDK 36）
 - 适配 `PJZ110_16.0.10.501(CN01)`（Android 16 / SDK 36）；`customize.sh` 机型/系统白名单、`common.sh` 与 `module.prop` 说明更新，模块版本升到 1.7.4（142）。
 - 本机元模块确认是 **NoMount v2.4.0（versionCode 896）**，KernelSU busybox 与 `ksud initrc` 均可用；完整保留 `early.sh` / `gate.sh` / `service.sh` 的开机计数、版本指纹锁定与失败自动停用保护。

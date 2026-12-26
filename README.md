@@ -8,7 +8,7 @@
 
 > **本分支（`port/pjz110-sdk36`）已移植到 PJZ110 的 ColorOS 16 / Android 16（SDK 36，`PJZ110_16.0.10.501(CN01)`）**：构建校验表、系统播放器补丁、游戏杜比补丁与 `module/` 白名单均以本机 Android 16 为准；正文中涉及 17.0.x 的数值作为上游历史记录保留。
 
-当前版本：`1.7.4`（`versionCode 142`）。本分支适配系统：`PJZ110_16.0.10.501(CN01)`（ColorOS 16 / Android 16）。上游版本已适配系统：`PJZ110_17.0.1.202(CN01)`、`PJZ110_17.0.2.300(CN01)`。原模块作者：科比；修复与增强：Andrea-lyz。
+当前版本：`1.7.5`（`versionCode 143`）。本分支适配系统：`PJZ110_16.0.10.501(CN01)`（ColorOS 16 / Android 16）。上游版本已适配系统：`PJZ110_17.0.1.202(CN01)`、`PJZ110_17.0.2.300(CN01)`。原模块作者：科比；修复与增强：Andrea-lyz。
 
 **从 1.6.1 或更早更新**：先把 NoMount 更新到 2.4.0。用游戏杜比全景声的，更新重启后要在 KernelSU 里打开本模块的页面，在「游戏」页添加游戏（名单默认是空的），见 [游戏杜比全景声](#游戏杜比全景声)。
 
@@ -57,7 +57,7 @@
    - 耳机空间音频开启时，多声道 E-AC-3 以 12 声道输出给 Spatializer；空间音频正在处理时解码器自动停用自身虚拟环绕，避免双重环绕。
    - 蓝牙设备切换时同步通知杜比音效核心与解码器。
 4. **NoMount 零新建目录与开机保护体系**（`module/`）
-   - 早期分步校验 + 启动前切换 NoMount 规则，开机后无残留挂载；开机失败或系统更新自动停用。
+   - 早期校验两份 VINTF 清单（system_ext 与 clearkey），启动前切换 NoMount 规则；开机失败或系统更新自动停用。音效控制依赖 HIDL DMS，解码使用 AIDL DMS；验收时还应实际切换均衡器预设和高音，而不只看服务状态。
    - 不新建 `/system_ext/lib64/dolbyaidl`、`/vendor/etc/dolby`、`/system_ext/priv-app/LunarisDolby` 等目录，避免上级目录链接数异常。
    - 崩溃自动存档（`crash.sh`、`codeclog.sh`）。
    - **模块页面（WebUI）**（`webroot/`、`webui.sh`）：在 KernelSU 里打开本模块即可看运行状态和日志、增删游戏名单、开关 OPLUS 音效中心（停用或卸载本模块后，重启会自动恢复）、重新自检、解除保护，取代原来的「操作」按钮。
@@ -349,6 +349,7 @@ python3 tests/run_java.py
 | 路径 | 说明 | SHA-256 |
 |---|---|---|
 | `一加13官方c17103杜比全景+解码器_KSU_1.zip` | 科比原模块安装包（[Releases 下载](https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/download/upstream-base/op13_c17103_dolby_ksu_orig.zip)） | `6a3af66bb7e6a013d1feb50f9495186587e403e641ee98c4b7daa06c6b6eb86d` |
+| `stock/system_ext_manifest_16.0.10.501.xml` | 未加载模块时的原厂 `/system_ext/etc/vintf/manifest.xml`（生成只移除 android.hidl.manager 的 max-level 的启动副本，保留 token 和 vendor-ndk 30–34） | `6a0ba8db62519cc63ad78c9aa9b5227c4007a6e8617152aeb88d6f1762a95b48` |
 | `stock/liboplusmediaplayerservice.so` | PJZ110 原系统 `/system_ext/lib64` 库（仅校验，不进包） | `a5ecaec1d3215f08ed62989806ba81c3562b504f6b359fb8d82ee31a0f67ac1c` |
 | `stock/libmediaplayerservice.so` | PJZ110 原系统 `/system/lib64` 库（仅校验，不进包） | `d451f3702175cbc4ca218b00e54042cedbacaf7860437900fbc2ca7659d3bcc0` |
 | `stock/gamedap/libswgamedap.so` | 杜比游戏音效核心，取自 [hardware_dolby_OP13](https://github.com/Andrea-lyz/hardware_dolby_OP13) `proprietary/vendor/lib64/soundfx/` | `fc13739ce7a61e811d64e7f3c600456605e42e3cebfab64d5a4ab8679cb34302` |

@@ -185,7 +185,8 @@ TPL="$W/tpl"
 mkdir -p "$TPL"
 unzip -qo "$ZIP" -d "$TPL"
 rm -rf "$TPL/system"
-MAN=vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml
+MAN1=system_ext/etc/vintf/manifest.xml
+MAN2=vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml
 h() { sha256sum < "$1" | cut -d' ' -f1; }
 no=0
 new() { # 一台刚装好模块的手机
@@ -209,8 +210,9 @@ new() { # 一台刚装好模块的手机
     awk -F'\t' -v OFS='\t' -v r="$ROOT" '{$2=r $2} 1' "$f" > "$f.n"
     mv "$f.n" "$f"
   done
-  echo stock1 > "$ROOT/$MAN"
-  awk -F'\t' -v OFS='\t' -v a="$(h "$ROOT/$MAN")" 'NR==1{$3=a} 1' "$D/early/vintf.tsv" > "$D/v"
+  echo stock1 > "$ROOT/$MAN1"
+  echo stock2 > "$ROOT/$MAN2"
+  awk -F'\t' -v OFS='\t' -v a="$(h "$ROOT/$MAN1")" -v b="$(h "$ROOT/$MAN2")" 'NR==1{$3=a} NR==2{$3=b} 1' "$D/early/vintf.tsv" > "$D/v"
   mv "$D/v" "$D/early/vintf.tsv"
   cp -R "$D/early/." "$P/"
   cp "$D/files.tsv" "$P/"
@@ -233,7 +235,7 @@ start_boot() { # 重启后，内存里的替换和 NoMount 规则都会消失
   echo "boot$no" > "$ROOT/proc/sys/kernel/random/boot_id"
   echo 1.0 > "$ROOT/proc/uptime"
   rm -rf "$ROOT/dev/.mio_dolby" "$ROOT/bindcount" "$ROOT/reboots" "$ROOT/vendor/lib64" "$ROOT/system_ext/lib64" "$ROOT/vendor/bin" "$ROOT/system_ext/bin"
-  for m in "$ROOT/$MAN"; do
+  for m in "$ROOT/$MAN1" "$ROOT/$MAN2"; do
     for x in stock nmorig; do [ ! -f "$m.$x" ] || { cat "$m.$x" > "$m"; rm -f "$m.$x"; }; done
   done
   : > "$ROOT/proc/1/mountinfo"
@@ -244,8 +246,8 @@ pfd() { bash "$D/post-fs-data.sh"; }
 gate() { bash "$P/gate.sh"; }
 bound() { [ "$(cat "$P/bound" 2>/dev/null)" = "$(cat "$ROOT/proc/sys/kernel/random/boot_id")" ]; }
 mounts() { wc -l < "$ROOT/proc/1/mountinfo"; }
-ours() { [ "$(h "$(sed -n 1p "$P/vintf.tsv" | cut -f2)")" = "$(sed -n 1p "$P/vintf.tsv" | cut -f4)" ]; }
-stock() { [ "$(cat "$ROOT/$MAN")" = stock1 ]; }
+ours() { for i in 1 2; do [ "$(h "$(sed -n ${i}p "$P/vintf.tsv" | cut -f2)")" = "$(sed -n ${i}p "$P/vintf.tsv" | cut -f4)" ] || return 1; done; }
+stock() { [ "$(cat "$ROOT/$MAN1")" = stock1 ] && [ "$(cat "$ROOT/$MAN2")" = stock2 ]; }
 ok() {
   if eval "$2"; then
     pass=$((pass+1)); echo "通过  $1"
@@ -260,6 +262,9 @@ good_service() {
     echo "$i (x y) S 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1671 0" > "$ROOT/proc/$i/stat"
   done
   echo ro.boottime.mio-dolby-codec=16715137181 >> "$ROOT/props"
+  for s in hwservicemanager mio-dolby-hidl mio-dolby-dms; do
+    printf 'init.svc.%s=running\ninit.svc_debug_pid.%s=88\n' "$s" "$s" >> "$ROOT/props"
+  done
   for s in vendor.audio-hal-aidl audioserver; do
     printf 'init.svc_debug_pid.%s=77\nro.boottime.%s=16715137181\n' "$s" "$s" >> "$ROOT/props"
   done
@@ -269,9 +274,9 @@ good_service() {
 
 new; start_boot; early; pfd; gate
 ok '正常开机：清单已替换' 'bound && ! stock'
-ok '正常开机：禁止元模块自动加载，静态文件只提交一次' '[ -e "$D/skip_mount" ] && [ "$(grep -Fxc "add 16  [UID: 0-9999]" "$ROOT/calls")" = 1 ] && [ "$(grep -Fc "[UID: 0-9999]" "$ROOT/rules")" = 9 ] && [ "$(wc -l < "$ROOT/rules")" = 9 ]'
+ok '正常开机：禁止元模块自动加载，静态文件只提交一次' '[ -e "$D/skip_mount" ] && [ "$(grep -Fxc "add 16  [UID: 0-9999]" "$ROOT/calls")" = 1 ] && [ "$(grep -Fc "[UID: 0-9999]" "$ROOT/rules")" = 10 ] && [ "$(wc -l < "$ROOT/rules")" = 10 ]'
 ok '正常开机：启动前检查通过' 'grep -q GATE_OK "$P/gate.log" && [ ! -e "$ROOT/reboots" ]'
-ok '清单换接：内容是替换版，没有残留挂载' 'ours && [ "$(mounts)" = 0 ] && [ "$(grep -c "^SWAPPED" "$P/gate.log")" = 1 ]'
+ok '清单换接：内容是替换版，没有残留挂载' 'ours && [ "$(mounts)" = 0 ] && [ "$(grep -c "^SWAPPED" "$P/gate.log")" = 2 ]'
 ok '清单换接：先卸挂载再加规则' '[ ! -e "$ROOT/orphans" ]'
 ok '正常开机：内存目录已清理' '[ ! -e "$ROOT/dev/.mio_dolby" ]'
 good_service; bash "$D/service.sh"
@@ -413,12 +418,16 @@ new; sed -i 's/PJZ110/PHB110/' "$ROOT/props"; start_boot; early
 ok '机型不符：不生效' 'stock && ! bound'
 new; sed -i 's/ro.bootmode=.*/ro.bootmode=charger/' "$ROOT/props"; start_boot; early
 ok '关机充电：不生效、不计数' 'stock && [ ! -e "$P/boot_try" ]'
-new; echo changed > "$ROOT/$MAN"; start_boot; early
-ok '系统清单变了：不替换' '! bound && [ "$(cat "$ROOT/$MAN")" = changed ]'
+new; echo changed > "$ROOT/$MAN2"; start_boot; early
+ok '第二份系统清单变了：第一份也不替换' '! bound && [ "$(cat "$ROOT/$MAN1")" = stock1 ] && [ "$(cat "$ROOT/$MAN2")" = changed ]'
+new; head -1 "$P/vintf.tsv" > "$P/one"; mv "$P/one" "$P/vintf.tsv"; start_boot; early
+ok '只有一份清单：不替换也不计数' 'stock && ! bound && [ ! -e "$P/boot_try" ] && grep -q 清单记录不完整 "$P/skip"'
 new; echo x >> "$P/vintf/clearkey.xml"; start_boot; early
 ok '模块清单损坏：不替换' 'stock && ! bound'
 new; echo 1 > "$ROOT/fail_bind"; start_boot; early
 ok '清单替换失败：全部撤回' 'stock && ! bound && [ ! -e "$P/boot_try" ]'
+new; echo 2 > "$ROOT/fail_bind"; start_boot; early
+ok '第二份清单替换失败：撤回第一份' 'stock && ! bound && [ ! -e "$P/boot_try" ] && [ "$(mounts)" = 0 ]'
 new; touch "$ROOT/fail_chcon"; start_boot; early
 ok '标签设置失败：不替换' 'stock && ! bound'
 new; rm -f "$P/build.conf"; start_boot; early
@@ -469,7 +478,7 @@ svc; sed -i '/svc_debug_pid.audioserver/d' "$ROOT/props"; bash "$D/service.sh"
 ok '音频服务不在：下次停用' '[ -e "$P/blocked" ]'
 new; start_boot; echo sys.boot_completed=1 >> "$ROOT/props"; echo 测试 > "$P/skip"; bash "$D/service.sh"
 ok '未生效时：只更新说明，不动应用' 'grep -qF "未生效：测试" "$D/module.prop" && [ ! -e "$ROOT/pmlog" ] && [ ! -e "$ROOT/installs" ]'
-svc; echo stock1 > "$ROOT/$MAN"; bash "$D/service.sh"
+svc; echo stock1 > "$ROOT/$MAN1"; bash "$D/service.sh"
 ok '清单中途变回原样：下次停用' 'grep -q 没有保持替换 "$P/blocked"'
 ok '不稳定时：不装 App、不动音效中心' '[ ! -e "$ROOT/installs" ] && [ ! -e "$ROOT/pmlog" ]'
 
@@ -487,6 +496,10 @@ svc; during 60 audioserver; bash "$D/service.sh"
 ok '开机检查：观察期音频服务重启，下次停用' '[ "$(steps)" = "READY ATMOS_CHECK UNSTABLE " ] && grep -q 音频服务重启过 "$P/blocked" && [ ! -e "$ROOT/installs" ]'
 svc; during 20 vendor.audio-hal-aidl; bash "$D/service.sh"
 ok '开机检查：最后 20 秒音频服务重启也能发现' 'grep -q 音频服务重启过 "$P/blocked"'
+svc; sed -i 's/^init.svc.hwservicemanager=running/init.svc.hwservicemanager=stopped/' "$ROOT/props"; bash "$D/service.sh"
+ok '开机检查：缺少 HIDL 管理器不能仅靠解码服务报稳定' '[ "$(steps)" = "UNSTABLE " ] && grep -q hwservicemanager "$P/blocked"'
+svc; during 20 mio-dolby-hidl; bash "$D/service.sh"
+ok '开机检查：音效管理服务重启不能报稳定' 'grep -q 音效管理服务重启过 "$P/blocked" && [ ! -e "$ROOT/installs" ]'
 svc; during 20 mio-dolby-codec; bash "$D/service.sh"
 ok '开机检查：最后 20 秒解码服务重启，下次停用' 'grep -q 反复重启 "$P/blocked"'
 svc; during 60 mio-dolby-codec; bash "$D/service.sh"
@@ -502,11 +515,11 @@ ok '开机检查：自检会弄重启音频服务的，不再试' '[ "$(steps)" 
 # WebUI 的状态和解除保护
 S1="audioeffectcenter-disabled-by-module"
 svc; bash "$D/service.sh"
-for s in mio-dolby-dms mio-dolby-codec vendor.audio-hal-aidl audioserver mio-dolby-info; do echo "init.svc.$s=running" >> "$ROOT/props"; done
+for s in vendor.audio-hal-aidl audioserver mio-dolby-info; do echo "init.svc.$s=running" >> "$ROOT/props"; done
 snap() { ui state > "$ROOT/../st"; }
 it() { grep -q "^$(printf 'item\t%s\t%s\t%s\t%s' "$@")" "$W/st"; }
 snap
-ok 'WebUI：正常时各项都对' 'it run good NoMount 正常 && it run good 系统服务 "4 个都在运行" && it run good 模块文件 "8 个都已加载" && it run good 系统清单 "1 份都已替换" && it feature good AC4 "耳机空间音频开着时输出 7.1.4" && it feature good 音频信息 && ! grep -q "^blocked" "$W/st"'
+ok 'WebUI：正常时各项都对' 'it run good NoMount 正常 && it run good 系统服务 "6 个都在运行" && it run good 模块文件 "8 个都已加载" && it run good 系统清单 "2 份都已替换" && it feature good AC4 "耳机空间音频开着时输出 7.1.4" && it feature good 音频信息 && ! grep -q "^blocked" "$W/st"'
 f=$(sed -n 3p "$D/files.tsv" | cut -f2); echo changed > "$f"; rm -f "$(sed -n 5p "$D/files.tsv" | cut -f2)"; sed -i 's/^init.svc.audioserver=.*/init.svc.audioserver=restarting/' "$ROOT/props"; snap
 ok 'WebUI：文件没加载、服务没运行会指出来' 'it run bad 模块文件 "已加载 6 个，没加载 2 个：$f" && it run bad 系统服务 "audioserver：restarting"'
 echo 测试原因 > "$P/blocked"; : > "$P/rebooted"; start_boot; early; snap
@@ -539,16 +552,16 @@ ok 'WebUI：打进了包，执行按钮去掉了' '[ -s "$TPL/webroot/index.html
 
 # 清单换接
 new; start_boot; early; pfd; touch "$ROOT/fail_nm"; gate
-ok '规则加不上：改回挂载，照常可用' 'ours && [ "$(mounts)" = 1 ] && grep -q GATE_OK "$P/gate.log" && [ ! -e "$P/blocked" ]'
+ok '规则加不上：改回挂载，照常可用' 'ours && [ "$(mounts)" = 2 ] && grep -q GATE_OK "$P/gate.log" && [ ! -e "$P/blocked" ]'
 good_service; bash "$D/service.sh"
 ok '规则加不上：稳定检查也能通过' 'grep -q STABLE "$D/.runtime/service.log"'
 new; start_boot; early; pfd; touch "$ROOT/nm_wrong"; gate
-ok '规则内容不对：撤掉规则，改回挂载' 'ours && [ "$(mounts)" = 1 ] && [ ! -e "$P/blocked" ]'
+ok '规则内容不对：撤掉规则，改回挂载' 'ours && [ "$(mounts)" = 2 ] && [ ! -e "$P/blocked" ]'
 new; start_boot; early; pfd; touch "$ROOT/fail_umount"; gate
-ok '挂载卸不掉：保留挂载，不加规则' 'ours && [ "$(mounts)" = 1 ] && [ ! -e "$ROOT/orphans" ] && grep -q GATE_OK "$P/gate.log"'
+ok '挂载卸不掉：保留挂载，不加规则' 'ours && [ "$(mounts)" = 2 ] && [ ! -e "$ROOT/orphans" ] && grep -q GATE_OK "$P/gate.log"'
 new; start_boot; early; pfd; echo x >> "$D/early/vintf/clearkey.xml"; gate
 ok '备用清单损坏：只保留那一个挂载' 'ours && [ "$(mounts)" = 1 ] && grep -q GATE_OK "$P/gate.log"'
-new; start_boot; early; pfd; touch "$ROOT/fail_nm"; echo 2 > "$ROOT/fail_bind"; gate
+new; start_boot; early; pfd; touch "$ROOT/fail_nm"; echo 3 > "$ROOT/fail_bind"; gate
 ok '规则和挂载都失败：停用并重启一次' 'grep -q 换接失败 "$P/blocked" && [ "$(wc -l < "$ROOT/reboots")" = 1 ]'
 start_boot; early; pfd; gate
 ok '规则和挂载都失败：重启后是原系统' 'stock && ! bound && [ ! -e "$ROOT/reboots" ]'
@@ -813,7 +826,8 @@ dirs() { ls -1 "$L/crash" 2>/dev/null | grep -c '^[0-9]'; }
 lines() { if [ -e "$L/errors.log" ]; then wc -l < "$L/errors.log"; else echo 0; fi; }
 DC=/system_ext/bin/hw/dolbycodecservice
 RC="$TPL/initrc/dolby.rc"
-ok '存档：五个服务出错都会触发' 'for s in mio-dolby-codec mio-dolby-dms media audioserver vendor.audio-hal-aidl; do grep -x -A2 "on property:init.svc.$s=restarting" "$RC" | grep -qx "    start mio-dolby-crash" || return 1; done'
+ok '存档：六个服务出错都会触发' 'for s in mio-dolby-codec mio-dolby-hidl mio-dolby-dms media audioserver vendor.audio-hal-aidl; do grep -x -A2 "on property:init.svc.$s=restarting" "$RC" | grep -qx "    start mio-dolby-crash" || return 1; done'
+ok 'HIDL：只在管理器运行时启动音效服务' 'grep -x -A1 "on early-boot && property:init.svc.hwservicemanager=running" "$RC" | grep -qx "    start mio-dolby-hidl" && [ "$(grep -cx "    start mio-dolby-hidl" "$RC")" = 1 ]'
 ok '存档：解码服务启动时开始记录，重启时先停' 'grep -x -A1 "on property:init.svc.mio-dolby-codec=running" "$RC" | grep -qx "    start mio-dolby-log" && grep -x -A1 "on property:init.svc.mio-dolby-codec=restarting" "$RC" | grep -qx "    stop mio-dolby-log"'
 cr; state mio-dolby-codec restarting; tomb 16 $DC 100 '2026-12-03 00:34:28.9+0100'
 mkdir -p "$L"; echo 'C2SoftAc4Dec: -> initDecoder' > "$L/codec.log"; crash; X="$L/crash/$(ls "$L/crash" | grep '^[0-9]')"
@@ -885,6 +899,7 @@ ok '解码清单：杜比那两段和原模块一样' '[ "$(unzip -p "$ZIP" $MC 
 ok '补丁：AC4 解码器是补好的' '[ "$(in_zip $AC4)" = 2b22e8c322b8c7994571e97ab1b842e4e8555d47ab79bc6b77742ebd6ddee072 ]'
 ok '补丁：解码器那个库是补好的' '[ "$(in_zip $HAL)" = 53b86a55f9a43dd7fdf0cdf4441db5746d7e7102a2bba1e1b97f74fe8b320e04 ]'
 ok '游戏：libgameextimpl 已去掉 processedType 检查' '[ "$(in_zip atmosgame/libgameextimpl.so)" = af5fdab67e572a120de01acc3e68ce2b99034d662e7cc6ec753156d17ebd3bd2 ]'
+ok 'VINTF：只解除 manager 的级别限制，其余内容与本机原厂逐字节相同' 'sed "0,/ max-level=\"8\"/s///" "$HERE/stock/system_ext_manifest_16.0.10.501.xml" | cmp - <(unzip -p "$ZIP" early/vintf/system_ext.xml)'
 # AC4 解码器改过的地方（从 0 数的 4 字节，每处都得改到）：代码段大小 2 处（0x140、0x148）、
 # 两条调用（崩溃修复，0x2cf3cc、0x2cf4f0）、多声道/7.1.4 9 处、客户端只留 2 声道地方的 7 处；另外只有代码段末尾的补丁代码（0x2e25c0 起 6712 字节）
 ac4_diff_ok() {
@@ -959,7 +974,7 @@ ok '从旧版更新：读到旧版替换的音效配置也能刷入' '! grep -q 
 rm -rf "$N"; echo someone-else > "$FX"; flash
 ok '音效配置不认识（例如别的模块改过）：拒绝刷入' 'grep -q "ABORT 系统音效配置与适配版本不同" "$ROOT/flash.log"'
 cp "$ROOT/fx.keep" "$FX"
-rm -rf "$N"; echo changed > "$ROOT/$MAN"; flash
+rm -rf "$N"; echo changed > "$ROOT/$MAN1"; flash
 ok '系统清单不同：拒绝刷入' 'grep -q "ABORT 系统清单与适配版本不同" "$ROOT/flash.log"'
 rm -rf "$N"; mkdir -p "$ROOT/data/adb/modules/dolby_pjz110_nm"; flash; rm -rf "$ROOT/data/adb/modules/dolby_pjz110_nm"
 ok '还装着测试版：拒绝刷入' 'grep -q "ABORT 请先卸载之前的测试版" "$ROOT/flash.log"'

@@ -62,6 +62,17 @@ audio_restarted() {
     return 1
 }
 audio_pids() { echo "$(pid_of vendor.audio-hal-aidl) $(pid_of audioserver)"; }
+# 解码服务可独立于音效控制运行，不能仅凭 codec 判定启动成功。
+dms_running() {
+    local s
+    for s in hwservicemanager mio-dolby-hidl mio-dolby-dms; do
+        if [ "$(getprop "init.svc.$s")" != running ] || [ -z "$(pid_of "$s")" ]; then
+            bad="音效管理服务没有运行：$s"
+            return 1
+        fi
+    done
+}
+dms_pids() { echo "$(pid_of hwservicemanager) $(pid_of mio-dolby-hidl) $(pid_of mio-dolby-dms)"; }
 codec_running() { [ "$(getprop init.svc.mio-dolby-codec)" = running ]; }
 vintf_kept() {
     while IFS="$tab" read -r source target stock ours label; do
@@ -72,13 +83,14 @@ vintf_kept() {
 game_check() { [ "$(conf_tune ATMOS_GAME)" = 0 ] || /system/bin/sh "$M/atmoscheck.sh"; }
 bad=
 # 服务在开机动画时就已启动，到这里都跑了十几秒；一次都没重启过，就不用再等
-if ! audio_restarted && codec_running && ! restarted mio-dolby-codec && vintf_kept; then
+if ! audio_restarted && dms_running && codec_running && ! restarted mio-dolby-codec && vintf_kept; then
     echo 'READY'
     set_status '已生效，正在观察稳定性'
     game_check
 fi
 # 自检自己弄重启的音频服务不算在稳定检查里（自检结果会写明），所以从这里开始比
 pids=$(audio_pids)
+managers=$(dms_pids)
 if [ -z "$bad" ]; then
     sleep 60
     codec_running || bad='杜比解码服务没有运行'
@@ -89,6 +101,7 @@ if [ -z "$bad" ]; then
     [ "$(pid_of mio-dolby-codec)" = "$first_pid" ] || bad='杜比解码服务反复重启'
 fi
 if [ -z "$bad" ] && [ "$(audio_pids)" != "$pids" ]; then bad='音频服务重启过'; fi
+if [ -z "$bad" ] && dms_running && [ "$(dms_pids)" != "$managers" ]; then bad='音效管理服务重启过'; fi
 [ -n "$bad" ] || vintf_kept
 # 补存漏掉的崩溃记录，并确认解码日志在记（已在运行就没有作用）
 setprop ctl.start mio-dolby-crash

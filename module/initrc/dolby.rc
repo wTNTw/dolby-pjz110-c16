@@ -1,3 +1,10 @@
+service mio-dolby-hidl /vendor/bin/hw/vendor.dolby.hardware.dms@2.0-service
+    class late_start
+    user media
+    group audio media
+    disabled
+    restart_period 10
+
 service mio-dolby-dms /system_ext/bin/hw/vendor.dolby.dms.service
     class late_start
     user media
@@ -39,6 +46,10 @@ on early-boot
     start mio-dolby-dms
     start mio-dolby-codec
 
+# 管理器没起来时不启动 HIDL DMS，避免每 10 秒退出重试。
+on early-boot && property:init.svc.hwservicemanager=running
+    start mio-dolby-hidl
+
 service mio-dolby-log /system/bin/sh /data/adb/modules/dolby_pjz110_fix/codeclog.sh
     user root
     group root
@@ -59,6 +70,9 @@ on property:init.svc.mio-dolby-codec=running
 
 on property:init.svc.mio-dolby-codec=restarting
     stop mio-dolby-log
+    start mio-dolby-crash
+
+on property:init.svc.mio-dolby-hidl=restarting
     start mio-dolby-crash
 
 on property:init.svc.mio-dolby-dms=restarting
