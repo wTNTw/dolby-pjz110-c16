@@ -303,7 +303,6 @@ flinger="$ROOT/system/lib64/libaudioflinger.so"
 game_rules() {
   printf '%s\n' \
     "$wilhelm -> $D/atmosgame/libwilhelm3.so" \
-    "$flinger -> $D/atmosgame/libaudioflinger.so [UID: 0-9999]" \
     "$gx -> $D/atmosgame/libgameextimpl.so [UID: 0-9999]" \
     "$gx -> $D/atmosgame/libgameextimpl.so [UID: 10123]" \
     "$gx -> $D/atmosgame/libgameextimpl.so [UID: 10456]"
@@ -312,16 +311,16 @@ game_rules() {
 "$NM/bin/nm" rule add --uid-range 0-9999 "$wilhelm" "$D/atmosgame/libwilhelm3.so"
 ok '游戏：重入后仅 libwilhelm 全局，另有两条系统范围和两个游戏 UID' 'game && game && diff -u <(game_rules | sort) <(sort "$ROOT/rules")'
 "$NM/bin/nm" rule del "$gx"
-ok '无作用域删除静默成功但不删 UID 规则' '[ "$(wc -l < "$ROOT/rules")" = 5 ]'
+ok '无作用域删除静默成功但不删 UID 规则' '[ "$(wc -l < "$ROOT/rules")" = 4 ]'
 echo com.test.other > "$D/games.list"
 game
-ok '移除游戏：撤回旧 UID' '[ "$(wc -l < "$ROOT/rules")" = 4 ] && ! grep -q 10123 "$ROOT/rules"'
+ok '移除游戏：撤回旧 UID' '[ "$(wc -l < "$ROOT/rules")" = 3 ] && ! grep -q 10123 "$ROOT/rules"'
 echo opensl2 > "$D/atmosgame/libwilhelm2.so"
 sed -i "s/^OUT_SHA2=.*/OUT_SHA2=$(h "$D/atmosgame/libwilhelm2.so")/" "$D/atmosgame.sh"
 sed -i 's/^ATMOS_GAME=.*/ATMOS_GAME=2/' "$D/config.conf"
-ok '3 转 2 档：仅留下新版全局规则，恢复 AudioFlinger' 'game && [ "$(cat "$ROOT/rules")" = "$wilhelm -> $D/atmosgame/libwilhelm2.so" ] && [ "$(cat "$flinger")" = original ] && [ ! -e "$gx" ]'
+ok '3 转 2 档：仅留下新版全局规则（AudioFlinger 保持原厂）' 'game && [ "$(cat "$ROOT/rules")" = "$wilhelm -> $D/atmosgame/libwilhelm2.so" ] && [ "$(cat "$flinger")" = original ] && [ ! -e "$gx" ]'
 sed -i 's/^ATMOS_GAME=.*/ATMOS_GAME=3/' "$D/config.conf"
-ok '2 转 3 档：全局规则不重复' 'game && [ "$(wc -l < "$ROOT/rules")" = 4 ] && grep -Fxq "$wilhelm -> $D/atmosgame/libwilhelm3.so" "$ROOT/rules"'
+ok '2 转 3 档：全局规则不重复' 'game && [ "$(wc -l < "$ROOT/rules")" = 3 ] && grep -Fxq "$wilhelm -> $D/atmosgame/libwilhelm3.so" "$ROOT/rules"'
 sed -i 's/^ATMOS_GAME=.*/ATMOS_GAME=0/' "$D/config.conf"
 ok '重复关闭：全局、系统范围、游戏 UID 均撤回' 'game && game && [ ! -s "$ROOT/rules" ] && [ ! -e "$gx" ] && [ ! -e "$wilhelm" ] && [ "$(cat "$flinger")" = original ]'
 echo model > "$D/hrir/d2.bin"
@@ -342,7 +341,7 @@ ok '名单：没变时重新放行不动规则' 'ui games sync && cmp "$ROOT/rul
 printf '# 说明\r\ncom.test.game' > "$D/games.list"
 ok '名单：添加后马上放行，说明和原有的都在' 'ui games add com.test.other && [ "$(uids)" = "10123 10456 " ] && [ "$(tr -d "\r" < "$D/games.list" | tr "\n" " ")" = "# 说明 com.test.game com.test.other " ]'
 ok '名单：重复添加只有一行' 'ui games add com.test.game && [ "$(grep -c com.test.game "$D/games.list")" = 1 ] && [ "$(uids)" = "10123 10456 " ]'
-ok '名单：移除后马上撤回，只动这一个' 'ui games remove com.test.game && [ "$(uids)" = "10456 " ] && ! grep -q com.test.game "$D/games.list" && grep -q 说明 "$D/games.list" && [ "$(wc -l < "$ROOT/rules")" = 4 ]'
+ok '名单：移除后马上撤回，只动这一个' 'ui games remove com.test.game && [ "$(uids)" = "10456 " ] && ! grep -q com.test.game "$D/games.list" && grep -q 说明 "$D/games.list" && [ "$(wc -l < "$ROOT/rules")" = 3 ]'
 ok '名单：共用 UID 的还在名单里就不撤' 'ui games add com.test.game && ui games add com.test.alias && ui games remove com.test.game && [ "$(uids)" = "10123 10456 " ]'
 cp "$D/games.list" "$ROOT/games.keep"
 ok '名单：包名不对就拒绝，名单不变' '! ui games add "a;reboot" 2>/dev/null && ! ui games add noprefix 2>/dev/null && ! ui games add "com.a b.c" 2>/dev/null && ! ui games add 2>/dev/null && cmp "$D/games.list" "$ROOT/games.keep"'
@@ -350,7 +349,7 @@ sed -i 's/^com.test.other 10456/com.test.other 10789/' "$ROOT/data/system/packag
 ok '名单：游戏重装后按新 UID 放行，旧的撤回' 'line "game\tcom.test.other\tclosed" && ui games sync && [ "$(uids)" = "10123 10789 " ] && line "game\tcom.test.other\tok"'
 echo '[ 10789 ]' > "$ROOT/uids"; ui games add com.test.gone > /dev/null
 ok '名单：状态里看得出被 NoMount 排除、没安装' 'line "game\tcom.test.other\texcluded" && line "game\tcom.test.gone\tmissing" && line "game\tcom.test.alias\tok"'
-ok '名单：全部移除后没有游戏规则' 'for p in com.test.other com.test.alias com.test.gone; do ui games remove $p; done; [ "$(uids)" = "" ] && [ "$(wc -l < "$ROOT/rules")" = 3 ]'
+ok '名单：全部移除后没有游戏规则' 'for p in com.test.other com.test.alias com.test.gone; do ui games remove $p; done; [ "$(uids)" = "" ] && [ "$(wc -l < "$ROOT/rules")" = 2 ]'
 mkdir -p "$ROOT/data/adb/modules_update/dolby_pjz110_fix"; echo old > "$ROOT/data/adb/modules_update/dolby_pjz110_fix/games.list"
 ok '名单：刷了新版还没重启时，新版那份也跟着改' 'ui games add com.test.game && cmp "$D/games.list" "$ROOT/data/adb/modules_update/dolby_pjz110_fix/games.list"'
 : > "$ROOT/rules"
@@ -503,11 +502,11 @@ ok '开机检查：自检会弄重启音频服务的，不再试' '[ "$(steps)" 
 # WebUI 的状态和解除保护
 S1="audioeffectcenter-disabled-by-module"
 svc; bash "$D/service.sh"
-for s in hwservicemanager mio-dolby-hidl mio-dolby-dms vendor.audio-hal-aidl audioserver mio-dolby-info; do echo "init.svc.$s=running" >> "$ROOT/props"; done
+for s in mio-dolby-dms mio-dolby-codec vendor.audio-hal-aidl audioserver mio-dolby-info; do echo "init.svc.$s=running" >> "$ROOT/props"; done
 snap() { ui state > "$ROOT/../st"; }
 it() { grep -q "^$(printf 'item\t%s\t%s\t%s\t%s' "$@")" "$W/st"; }
 snap
-ok 'WebUI：正常时各项都对' 'it run good NoMount 正常 && it run good 系统服务 "6 个都在运行" && it run good 模块文件 "8 个都已加载" && it run good 系统清单 "1 份都已替换" && it feature good AC4 "耳机空间音频开着时输出 7.1.4" && it feature good 音频信息 && ! grep -q "^blocked" "$W/st"'
+ok 'WebUI：正常时各项都对' 'it run good NoMount 正常 && it run good 系统服务 "4 个都在运行" && it run good 模块文件 "8 个都已加载" && it run good 系统清单 "1 份都已替换" && it feature good AC4 "耳机空间音频开着时输出 7.1.4" && it feature good 音频信息 && ! grep -q "^blocked" "$W/st"'
 f=$(sed -n 3p "$D/files.tsv" | cut -f2); echo changed > "$f"; rm -f "$(sed -n 5p "$D/files.tsv" | cut -f2)"; sed -i 's/^init.svc.audioserver=.*/init.svc.audioserver=restarting/' "$ROOT/props"; snap
 ok 'WebUI：文件没加载、服务没运行会指出来' 'it run bad 模块文件 "已加载 6 个，没加载 2 个：$f" && it run bad 系统服务 "audioserver：restarting"'
 echo 测试原因 > "$P/blocked"; : > "$P/rebooted"; start_boot; early; snap
@@ -814,7 +813,7 @@ dirs() { ls -1 "$L/crash" 2>/dev/null | grep -c '^[0-9]'; }
 lines() { if [ -e "$L/errors.log" ]; then wc -l < "$L/errors.log"; else echo 0; fi; }
 DC=/system_ext/bin/hw/dolbycodecservice
 RC="$TPL/initrc/dolby.rc"
-ok '存档：六个服务出错都会触发' 'for s in mio-dolby-codec mio-dolby-hidl mio-dolby-dms media audioserver vendor.audio-hal-aidl; do grep -x -A2 "on property:init.svc.$s=restarting" "$RC" | grep -qx "    start mio-dolby-crash" || return 1; done'
+ok '存档：五个服务出错都会触发' 'for s in mio-dolby-codec mio-dolby-dms media audioserver vendor.audio-hal-aidl; do grep -x -A2 "on property:init.svc.$s=restarting" "$RC" | grep -qx "    start mio-dolby-crash" || return 1; done'
 ok '存档：解码服务启动时开始记录，重启时先停' 'grep -x -A1 "on property:init.svc.mio-dolby-codec=running" "$RC" | grep -qx "    start mio-dolby-log" && grep -x -A1 "on property:init.svc.mio-dolby-codec=restarting" "$RC" | grep -qx "    stop mio-dolby-log"'
 cr; state mio-dolby-codec restarting; tomb 16 $DC 100 '2026-12-03 00:34:28.9+0100'
 mkdir -p "$L"; echo 'C2SoftAc4Dec: -> initDecoder' > "$L/codec.log"; crash; X="$L/crash/$(ls "$L/crash" | grep '^[0-9]')"
@@ -885,6 +884,7 @@ ok '解码清单：去掉杜比那两段就是原厂文件' '[ "$(unzip -p "$ZIP
 ok '解码清单：杜比那两段和原模块一样' '[ "$(unzip -p "$ZIP" $MC | sed -n "/<MediaCodec name=\"c2.dolby/,/<.MediaCodec>/p" | sha256sum)" = "$(unzip -p "$SRC" system/vendor/etc/media_codecs_c2_audio.xml | sed -n "/<MediaCodec name=\"c2.dolby/,/<.MediaCodec>/p" | sha256sum)" ]'
 ok '补丁：AC4 解码器是补好的' '[ "$(in_zip $AC4)" = 2b22e8c322b8c7994571e97ab1b842e4e8555d47ab79bc6b77742ebd6ddee072 ]'
 ok '补丁：解码器那个库是补好的' '[ "$(in_zip $HAL)" = 53b86a55f9a43dd7fdf0cdf4441db5746d7e7102a2bba1e1b97f74fe8b320e04 ]'
+ok '游戏：libgameextimpl 已去掉 processedType 检查' '[ "$(in_zip atmosgame/libgameextimpl.so)" = af5fdab67e572a120de01acc3e68ce2b99034d662e7cc6ec753156d17ebd3bd2 ]'
 # AC4 解码器改过的地方（从 0 数的 4 字节，每处都得改到）：代码段大小 2 处（0x140、0x148）、
 # 两条调用（崩溃修复，0x2cf3cc、0x2cf4f0）、多声道/7.1.4 9 处、客户端只留 2 声道地方的 7 处；另外只有代码段末尾的补丁代码（0x2e25c0 起 6712 字节）
 ac4_diff_ok() {

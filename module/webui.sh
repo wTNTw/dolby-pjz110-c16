@@ -24,11 +24,11 @@ item() { echo "item$tab$1$tab$2$tab$3$tab$4"; }
 
 services() {
     local s v bad
-    for s in hwservicemanager mio-dolby-hidl mio-dolby-dms mio-dolby-codec vendor.audio-hal-aidl audioserver; do
+    for s in mio-dolby-dms mio-dolby-codec vendor.audio-hal-aidl audioserver; do
         v=$(getprop "init.svc.$s")
         [ "$v" = running ] || bad="$bad；$s：${v:-没有启动}"
     done
-    if [ -z "$bad" ]; then item run good 系统服务 '6 个都在运行'; else item run bad 系统服务 "${bad#；}"; fi
+    if [ -z "$bad" ]; then item run good 系统服务 '4 个都在运行'; else item run bad 系统服务 "${bad#；}"; fi
 }
 
 # 系统读到的每个文件都要和模块里的一模一样。一次算完两边的校验值，比逐个比对快得多

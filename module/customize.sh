@@ -110,8 +110,6 @@ ui_print '- 耳机空间音频默认用 SADIE II D2 头部模型，转头更平�
 game=$(sed -n 's/^ATMOS_GAME=\([0-3]\).*/\1/p' "$MODPATH/config.conf" | tail -n 1)
 if ! grep -qE "^(STOCK_SHA|OUT_SHA1|OUT_SHA2|OUT_SHA3)=$(sha /system/lib64/libwilhelm.so) " "$MODPATH/atmosgame.sh"; then
     ui_print '- 系统 OpenSL ES 库和适配的版本不同，游戏杜比全景声不改，其他功能照常'
-elif [ "$game" = 3 ] && ! grep -qE "^AF_(STOCK|OUT)_[0-9]+=$(sha /system/lib64/libaudioflinger.so) " "$MODPATH/atmosgame.sh"; then
-    ui_print '- 系统 AudioFlinger 库和适配的版本不同，游戏杜比全景声不改，其他功能照常'
 else
     ui_print '- 游戏（如三角洲行动）可开杜比全景声，由杜比游戏音效渲染（和原生杜比机一样），可在 config.conf 里改'
     ui_print '  （先在 WebUI 的“游戏”页添加游戏，重开游戏生效；别在 NoMount 里排除游戏）'

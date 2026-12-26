@@ -8,7 +8,7 @@
 
 > **本分支（`port/pjz110-sdk36`）已移植到 PJZ110 的 ColorOS 16 / Android 16（SDK 36，`PJZ110_16.0.10.501(CN01)`）**：构建校验表、系统播放器补丁、游戏杜比补丁与 `module/` 白名单均以本机 Android 16 为准；正文中涉及 17.0.x 的数值作为上游历史记录保留。
 
-当前版本：`1.7.1`（`versionCode 139`）。本分支适配系统：`PJZ110_16.0.10.501(CN01)`（ColorOS 16 / Android 16）。上游版本已适配系统：`PJZ110_17.0.1.202(CN01)`、`PJZ110_17.0.2.300(CN01)`。原模块作者：科比；修复与增强：Andrea-lyz。
+当前版本：`1.7.4`（`versionCode 142`）。本分支适配系统：`PJZ110_16.0.10.501(CN01)`（ColorOS 16 / Android 16）。上游版本已适配系统：`PJZ110_17.0.1.202(CN01)`、`PJZ110_17.0.2.300(CN01)`。原模块作者：科比；修复与增强：Andrea-lyz。
 
 **从 1.6.1 或更早更新**：先把 NoMount 更新到 2.4.0。用游戏杜比全景声的，更新重启后要在 KernelSU 里打开本模块的页面，在「游戏」页添加游戏（名单默认是空的），见 [游戏杜比全景声](#游戏杜比全景声)。
 
@@ -353,7 +353,7 @@ python3 tests/run_java.py
 | `stock/libmediaplayerservice.so` | PJZ110 原系统 `/system/lib64` 库（仅校验，不进包） | `d451f3702175cbc4ca218b00e54042cedbacaf7860437900fbc2ca7659d3bcc0` |
 | `stock/gamedap/libswgamedap.so` | 杜比游戏音效核心，取自 [hardware_dolby_OP13](https://github.com/Andrea-lyz/hardware_dolby_OP13) `proprietary/vendor/lib64/soundfx/` | `fc13739ce7a61e811d64e7f3c600456605e42e3cebfab64d5a4ab8679cb34302` |
 | `stock/gamedap/libspatializerparamstorage.so` | 同上 `proprietary/vendor/lib64/` | `6b839d1793930fed6da6a36c163be1f0e1b24322105af7ae73526c508c4d9b88` |
-| `stock/gamedap/libgameextimpl.so` | 一加 11（PHB110）原系统 `/system_ext/lib64` 库 | `31a368f979d6b36df3241ada2acb27f74bf3a8926910250a948eb34db175754c` |
+| `stock/gamedap/libgameextimpl.so` | 一加 11（PHB110）原系统 `/system_ext/lib64` 库（构建时把 `0x1298` 的 `b.ne` 改成 `nop`，结果校验值 `af5fdab6…`） | `31a368f979d6b36df3241ada2acb27f74bf3a8926910250a948eb34db175754c` |
 
 ```bash
 # 下载科比原模块底包到仓库根目录

@@ -47,7 +47,7 @@ try() {
     rm -f "$OUT.live"
 }
 judge() {
-    log=$(grep -E 'create atmos channel|Do not support Atmos|isSupportAtmosGame|GAMEEXT, process type|DlbDapBufferAdapter: configure|DownmixBufferProvider|Created effect DAP_game' "$OUT.live" | cut -c1-220)
+    log=$(grep -E 'create atmos channel|Do not support Atmos|isSupportAtmosGame|GAMEEXT, process type|create ATMOS effect|GameDAP effect is initialized|DlbDapBufferAdapter: configure|DownmixBufferProvider|Created effect DAP_game' "$OUT.live" | cut -c1-220)
     detail="$probe
 $log"
     buf=$(echo "$probe" | sed -n 's/.*buffers=\([0-9]*\).*/\1/p')
@@ -57,7 +57,7 @@ $log"
             # 每秒应放约 100 个 10 ms 的缓冲；远少于此说明音轨卡住
             if [ "${buf:-0}" -lt $(($1 * 66)) ]; then bad="5.1.2 音轨卡住（$1 秒只放了 ${buf:-0} 个缓冲，应约 $(($1 * 100))）"
             elif [ "$v" != 3 ]; then :
-            elif ! has 'GAMEEXT, process type, -1'; then bad='游戏能开全景声，但 AudioFlinger 没交给杜比游戏音效'
+            elif ! has 'GAMEEXT, process type, -1' && ! has 'create ATMOS effect' && ! has 'GameDAP effect is initialized'; then bad='游戏能开全景声，但 AudioFlinger 没交给杜比游戏音效'
             elif ! has 'outChannelMask = 0x3'; then bad='杜比游戏音效没按 5.1.2 进、双声道出建起来'
             fi ;;
         *)

@@ -9,13 +9,12 @@ is_active || exit 0
 umask 077
 C="$LOGS/crash"
 TOMB=/data/tombstones
-WATCH='mio-dolby-codec mio-dolby-hidl mio-dolby-dms media audioserver vendor.audio-hal-aidl'
+WATCH='mio-dolby-codec mio-dolby-dms media audioserver vendor.audio-hal-aidl'
 mkdir -p "$C"
 
 service_of() {
     case "$1" in
         /system_ext/bin/hw/dolbycodecservice) echo mio-dolby-codec ;;
-        /vendor/bin/hw/vendor.dolby.hardware.dms@2.0-service) echo mio-dolby-hidl ;;
         /system_ext/bin/hw/vendor.dolby.dms.service) echo mio-dolby-dms ;;
         /system/bin/mediaserver) echo media ;;
         /system/bin/audioserver) echo audioserver ;;

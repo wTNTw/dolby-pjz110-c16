@@ -49,8 +49,8 @@ KOTLIN = os.environ.get('KOTLIN_STDLIB') or next(iter(sorted(glob.glob(
     r'F:\caches\gradle\caches\modules-2\files-2.1\org.jetbrains.kotlin\kotlin-stdlib\2.3.*\*\kotlin-stdlib-2.3.*.jar'))), '')
 SRC_SHA = '3db88da3fb7c031f1897ca5bd636d9113e9f9194cb59a2e02663d596053994cd'
 SRC_IN_ZIP = 'system/system_ext/priv-app/LunarisDolby/LunarisDolby.apk'
-OLD_NAME, NEW_NAME = 'AlphaDroid-port-3.1.3-20260818', 'AlphaDroid-port-3.1.3-20261225'
-OLD_CODE, NEW_CODE = 5, 31
+OLD_NAME, NEW_NAME = 'AlphaDroid-port-3.1.3-20260818', 'AlphaDroid-port-3.1.3-20261226'
+OLD_CODE, NEW_CODE = 5, 32
 SVC = 'Lorg/lunaris/dolby/service/DolbyEffectService'
 INFO = 'Lorg/lunaris/dolby/info/AudioInfo'
 HTNAV = 'Lorg/lunaris/dolby/headtrack/HeadTrackNav'
@@ -59,6 +59,13 @@ DSM = 'Lorg/lunaris/dolby/data/DeviceStateManager'
 
 # 文件, 方法, 找到的那一段, 换成
 SMALI = [
+    # 杜比 App 默认显示简体中文（跟系统语言无关；Activity / Service 创建时尽早修正资源语言）
+    ('org/lunaris/dolby/ui/DolbyActivity.smali', ' onCreate(Landroid/os/Bundle;)V',
+     r'(    invoke-super \{p0, p1\}, Landroidx/activity/ComponentActivity;->onCreate\(Landroid/os/Bundle;\)V\n)',
+     r'    invoke-static {p0}, Lorg/lunaris/dolby/fix/LocaleFix;->fix(Landroid/content/Context;)V\n\n\1'),
+    ('org/lunaris/dolby/service/DolbyEffectService.smali', ' onCreate()',
+     r'(    invoke-super \{p0\}, Landroid/app/Service;->onCreate\(\)V\n)',
+     r'    invoke-static {p0}, Lorg/lunaris/dolby/fix/LocaleFix;->fix(Landroid/content/Context;)V\n\n\1'),
     ('org/lunaris/dolby/ui/screens/ModernAdvancedSettingsScreenKt.smali',
      'ModernAdvancedSettingsContent$lambda$0$0(',
      r'(\n    :goto_[0-9a-f]+\n)(    sget-object v0, (Lorg/lunaris/dolby/ui/screens/ComposableSingletons\$ModernAdvancedSettingsScreenKt;)->INSTANCE:\3\n+    invoke-virtual \{v0\}, \3->getLambda\$-749616936\$app\(\))',

@@ -175,6 +175,15 @@ GDP_EFFECTS = [  # 加进音效配置：(插在哪一行后面的前缀, 新行)
     ('        <effect name="dap" ', '        <effect name="gamedap" library="dolby_gamedap" uuid="3783c334-d3a0-4d13-874f-0032e5fb80e2" type="12ea851f-0e12-4bde-a5e5-71f5651e9f96" />\n'),
 ]
 
+GX_PATCH = (0x1298, 'a1090054', '1f2003d5')  # createEffectIfNeed 里 w4(processedType)==-1 的判断：Android 16 上由 libgameextimpl 直接放行
+
+def gamedap_gx(lib):
+    b = bytearray(lib)
+    at, old, new = GX_PATCH
+    assert b[at:at + 4].hex() == old, hex(at)
+    b[at:at + 4] = bytes.fromhex(new)
+    return bytes(b)
+
 def gamedap_aidl(lib):
     assert sha(lib) == patch_libs.AIDL_SHA
     b = bytearray(lib)
@@ -388,6 +397,8 @@ def main():
     for f, (h, s, label) in GAMEDAP_IN.items():   # 游戏杜比
         b = open(os.path.join(GAMEDAP, f), 'rb').read()
         assert sha(b) == h, f
+        if f == 'libgameextimpl.so':
+            b = gamedap_gx(b)
         assert s not in out, s
         out[s] = b
         if label: rows.append((s, '/' + s[len('system/'):], len(b), '0644', label))
