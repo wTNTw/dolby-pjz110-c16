@@ -1,4 +1,10 @@
-# 一加 13 扬声器精校与移植杜比 v4.1
+# 一加 13 扬声器精校与移植杜比 · v4.1-cos16.1
+
+**[ColorOS 16 构建、迁移与验证说明](docs/COS16.md)** · 仅限 PJZ110_16.0.10.501(CN01)，Android 16 / SDK 36。当前为离线验证版，未在手机上安装验收。
+
+本分支 `spk-eq/cos16` 独立保留 [lizi600jin/OnePlus13-Dolby-Atmos](https://github.com/lizi600jin/OnePlus13-Dolby-Atmos) 的历史。默认使用 **Dolby 独立空间渲染器**，可切回 OPlus；硬件增压默认关闭。控制界面为 WebUI，不含独立 Dolby App。与 `main` 的 `dolby_pjz110_fix` **不能共存**。
+
+## 上游版本记录（实测数据来自原作者，不代表本分支已真机验证）
 
 [v4.1 冷启动闭环、蓝牙全景声实测与静态元模块防错层](docs/4.1.md)
 
@@ -51,7 +57,7 @@
 
 为 PJZ110 开发的 KernelSU + NoMount 音频模块。自研 C++ AIDL IIR 引擎负责外放精校，DynamicsProcessing 提供回退。杜比来自 [Andrea-lyz/dolby-pjz110-fix](https://github.com/Andrea-lyz/dolby-pjz110-fix)，整合在同一个安装包内，无需第三方 APK。
 
-> 目标环境为一加 13 PJZ110、ColorOS 17、Android 17（SDK 37）及保留 `ksud initrc` 的 KernelSU / SukiSU 与默认 NoMount（2.3.1+）。模块内含经指纹锁定的 4 种静态元模块离线实验检测层（Magic Mount RS / Hybrid Mount / Magic Mount / OverlayFS，仅离线模拟、未实机冷启动验证，不承诺完整支持），APatch / Magisk 仅提供独立离线诊断包（不解除主包 `ksud initrc` 校验）。请勿与独立杜比移植模块同时安装。见 [4.0.7 变更和验证范围](docs/4.0.7.md)。
+> 需要支持 `ksud initrc` 的 KernelSU / SukiSU 和 NoMount 2.4.0+（versionCode ≥ 875）。本分支不支持其他元模块、APatch、Magisk 或 Android 17。不要把上游发行包直接安装到 Android 16。
 
 ## 音乐推荐
 
@@ -89,11 +95,11 @@
 
 ## 安装与使用
 
-1. 在本地准备好合规自备的 `dolby_payload/` 与 `spatial/` 载荷后运行 `./build.sh` 构建 `spk-eq-v4.1.zip`（公开仓库不含任何闭源杜比二进制或成品刷机包）。
-2. 在 KernelSU 中本地刷入并重启，保留既有配置与槽位。
+1. 按 [COS16.md](docs/COS16.md) 准备本地输入，运行 `bash build.sh`、`bash tests/run.sh`，生成并验证 `spk-eq-v4.1-cos16.1.zip`。
+2. 仅在已备份且能回退的测试机上安装。独立杜比用户须先卸载旧模块并重启，确认旧服务消失后才可安装。两个模块的配置不互通。
 3. 打开模块页点击 **「打开」** 进入 WebUI 调音台，点击 **「执行」** 可切换本模块 DSP 进行对比，杜比与系统空间音频由各自的开关控制。
 
-> **实测状态与验证边界**：`v4.1` 已在 PJZ110（ColorOS 17 / Android 17 / KernelSU + NoMount）上完成完整 Zip 包冷启动闭环验收及蓝牙 Atmos 阶段 1 实测（详见 [v4.1 说明](docs/4.1.md)）；4 类非 NoMount 静态元模块路径仅经离线模拟回归，实体头追传感器耳机、满格 `160/160` 音量及有线/USB 耳机声学实测尚未覆盖。
+> **验证边界**：下列蓝牙搭配建议来自上游在 ColorOS 17 的测试。此分支仍需在 Android 16 验证冷启动、实际外放、蓝牙、实体头追、有线/USB、通话及游戏。
 
 **蓝牙耳机全景声 / 虚拟器搭配建议（实测依据见 [docs/4.1.md](docs/4.1.md)）**：
 
@@ -145,9 +151,9 @@ su -c "$SPKEQ toggle"                # 总开关
 
 ## 卸载、文档与编译
 
-- **卸载**：在管理器中移除模块并重启，会自动终止进程、恢复原厂 PA 寄存器并清理 `/data/adb/spk-eq`。
+- **卸载**：在管理器中移除并重启。会清理 `/data/adb/spk-eq`；仅在记录过主动增压时尝试恢复 PA，不删除共用的 `/data/vendor/dolby`。
 - **算法推导**：完整反汇编结论、数学推导与硬件实测数据见 [docs/方案说明.md](docs/方案说明.md)。
-- **源码编译**（需完整 dolby_payload 目录、JDK 17、Android SDK 36、build-tools、NDK 和 zip）：
+- **源码编译**（需按 [COS16.md](docs/COS16.md) 准备 SDK 36 原厂文件、上游 v4.1 本地发行包及构建工具）：
 
 ```bash
 ./build.sh
@@ -157,6 +163,6 @@ tests/run.sh
 ## 免责声明、版权规范与许可
 
 - 本仓库严格遵守开源与版权规范：**仅包含自研源码、控制与构建脚本、WebUI、自动化测试及声学文档**，不包含任何杜比实验室（Dolby Laboratories）或原厂闭源二进制库、配置 XML、头模文件或整合刷机包（`dolby_payload/`、`spatial/`、`*.so`、`*.zip` 等均已在 `.gitignore` 中排除）。
-- 修改系统音频链路及可选硬件功放寄存器存在一定风险，请确认具备基础排查能力；硬件增压默认关闭，按需从低档试听。作者不对任何设备损坏负责。
+- 修改系统音频链路及可选硬件功放寄存器存在一定风险，请确认具备基础排查能力；硬件增压默认关闭，未在本机验证，建议保持关闭。作者不对任何设备损坏负责。
 
 [MIT License](LICENSE) © 2026 600斤的立子

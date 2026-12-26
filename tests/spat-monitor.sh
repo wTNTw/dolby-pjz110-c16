@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -eo pipefail
-source <(sed -n '/^state() {/,/^n=0/p' dolby_payload/spat.sh)
+source <(sed -n '/^state() {/,/^n=0/p' "$PAYLOAD/spat.sh")
 publish() { echo "$1"; }
 put() { cur=$1; publish "$cur"; }
 cur=1

@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class DynEqService {
 
-    static final String VERSION = "v4.1";
+    static final String VERSION = "v4.1-cos16.1";
     static final int SESSION = 0;
     static final int CHANNELS = 2;
     static final int MAX_CUSTOM_POINTS = 64;
@@ -2591,7 +2591,7 @@ public class DynEqService {
 
         void revertToStock(String reason) {
             if (!hwAvailable) return;
-            if (everWritten || topAtt != STOCK_TOP_ATT || botAtt != STOCK_BOT_ATT) {
+            if (everWritten) {
                 writeReg05Att(topRwPath, STOCK_TOP_ATT);
                 writeReg05Att(botRwPath, STOCK_BOT_ATT);
                 topReg = readReg05(topRwPath);
@@ -2609,6 +2609,11 @@ public class DynEqService {
         }
 
         void tick(int desiredTier, boolean speakerActive, boolean forcePoll, boolean interactive) {
+            // Even a register read selects an address via sysfs. Do not touch PA on stock.
+            if (desiredTier <= 0 && !everWritten) {
+                paStatus = "stock";
+                return;
+            }
             discoverPaths();
             long now = System.currentTimeMillis();
 
@@ -2687,6 +2692,12 @@ public class DynEqService {
             int wantTop = TOP_TIERS[t];
             int wantBot = BOT_TIERS[t];
             if (topAtt != wantTop || botAtt != wantBot || appliedTier != t) {
+                try {
+                    new File(DIR, "pa_written").createNewFile();
+                } catch (IOException e) {
+                    paStatus = "unavailable";
+                    return;
+                }
                 boolean ok1 = writeReg05Att(topRwPath, wantTop);
                 boolean ok2 = writeReg05Att(botRwPath, wantBot);
                 everWritten = true;

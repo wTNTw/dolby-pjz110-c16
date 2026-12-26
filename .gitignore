@@ -1,4 +1,7 @@
 *.zip
+.local16/
+__pycache__/
+*.pyc
 build/
 out/
 *.dex

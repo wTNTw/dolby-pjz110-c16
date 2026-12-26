@@ -55,9 +55,8 @@ assert route(output(1,False))['dap']=='idle'
 ver=next(x[8:] for x in Path('module/module.prop').read_text().splitlines() if x.startswith('version='))
 with zipfile.ZipFile('spk-eq-'+ver+'.zip') as z:
     decoder=z.read('system/system_ext/lib64/libcodec2_soft_ac4dec_dolby.so')
-    original=Path('dolby_payload/system_ext/lib64/libcodec2_soft_ac4dec_dolby.so').read_bytes()
-    assert len(decoder)==len(original)
-    assert decoder[:0x2e25c0]==original[:0x2e25c0] and decoder[0x2e25c0+6712:]==original[0x2e25c0+6712:]
+    with zipfile.ZipFile('.local16/spk-eq-v4.1.zip') as base:
+        assert decoder == base.read('system/system_ext/lib64/libcodec2_soft_ac4dec_dolby.so')
     assert hashlib.sha256(decoder).hexdigest()=='970756232c566c024845184c61e5d2a5210f15a5c0a0f9ee924a8d2d8f59fece'
     assert z.read('LICENSE-ac4-renderer')==Path('src/ac4/LICENSE').read_bytes()
     assert z.read('bin/dolby.xml')==z.read('system/odm/etc/audio_effects_config.xml')
@@ -69,6 +68,26 @@ with zipfile.ZipFile('spk-eq-'+ver+'.zip') as z:
     assert [e.get('uuid') for e in effects.findall('.//{*}effect') if e.get('name')=='spatializer']==['ccd4cf09-a79d-46c2-9aae-06a1698d6c8f']
     ET.fromstring(z.read('system/odm/etc/dolby/dax-default-spatializer.xml'))
     assert z.testzip() is None
+    for path in z.namelist():
+        if path.endswith(('.sh', '.prop', '.rc', '.tsv', '.conf')) or path == 'bin/spkeq':
+            assert b'\r' not in z.read(path), path
+    manifest = z.read('early/vintf/system_ext.xml')
+    original = Path('.local16/stock/system_ext_manifest_16.0.10.501.xml').read_bytes()
+    assert original.replace(b' max-level="8"', b'', 1) == manifest
+    assert b'android.hidl.token' in manifest and b'max-level="8"' in manifest
+    assert 'system/vendor/etc/media_codecs_c2_audio.xml' not in z.namelist()
+    for table, source, count in [('player.tsv', 'liboplusmediaplayerservice.so', 2),
+                                 ('nuplayer.tsv', 'libmediaplayerservice.so', 18)]:
+        data = Path('.local16/stock', source).read_bytes()
+        rows = z.read(table).decode().splitlines()
+        assert len(rows) == count
+        for row in rows:
+            at, old, new, octal = row.split()
+            offset = int(at, 16)
+            assert data[offset:offset+4].hex() == old
+            assert bytes(int(x, 8) for x in octal.split('\\')[1:]).hex() == new
+        if table == 'nuplayer.tsv':
+            assert offset == 0xd68cc and new == (0x94000000 | (0x1819a0-offset)//4).to_bytes(4,'little').hex()
     assert hashlib.sha256(z.read('system/vendor/lib64/soundfx/libswvqe.so')).hexdigest()=='50e916ea939367e843c9015c189c87595fb09bfc6616eb3e3af1fcb4b8628f4b'
     for tree in [effects,stock]:
         assert [e.get('uuid') for e in tree.findall('.//{*}effect') if e.get('name')=='pjz_vqe']==['64a0f614-7fa4-48b8-b081-d59dc954616f']
@@ -92,7 +111,7 @@ with zipfile.ZipFile('spk-eq-'+ver+'.zip') as z:
     for info in z.infolist():
         if not info.is_dir():
             mode=(info.external_attr>>16)&0o777
-            assert (mode & 0o444)==0o444, (info.filename, oct(mode))
+            assert mode in (0o644, 0o755), (info.filename, oct(mode))
 print('Route cases, zip, manifest, permissions and DAX inventory passed')
 # Android native track masks refer to the mixer input, not the encoded source.
 for mask,fmt in [('00000003','2.0'),('0000003F','5.1'),('0000063F','7.1'),('000C003F','5.1.2'),('0002D63F','7.1.4')]:

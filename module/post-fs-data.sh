@@ -1,6 +1,6 @@
 #!/system/bin/sh
 # ==============================================================================
-# post-fs-data: 一加13 全场景杜比 + 扬声器精校 v4.0 (NoMount 统一放行)
+# post-fs-data: 一加13 全场景杜比 + 扬声器精校 v4.1-cos16.1 (NoMount 2.4+)
 # 在 NoMount 加载模块文件之前运行，决定本次开机是否放行并重设全部 SELinux 标签。
 # ==============================================================================
 M="${0%/*}"
@@ -25,7 +25,7 @@ if ! is_active; then
 fi
 
 problem=
-if ! meta_ready; then
+if [ "$(cat "$M/backend" 2>/dev/null)" != nomount ] || ! meta_ready; then
     if [ "$(cat "$M/backend" 2>/dev/null)" = "nomount" ]; then
         problem=$(nomount_problem)
         [ -n "$problem" ] || problem="元模块身份或版本改变，请重新安装"
@@ -41,34 +41,24 @@ if [ -n "$problem" ]; then
     exit 0
 fi
 
-# 每次加载前按 files.tsv 重设 SELinux 标签（含 libspkeqaidl.so + 杜比全栈）
+# 仅给系统进程注册静态库，游戏需要的两个路径另行处理。
+touch "$M/skip_mount" || exit 1
 tab=$(printf '\t')
 bad=0
-active_backend=$(cat "$M/backend" 2>/dev/null)
+set --
 while IFS="$tab" read -r source target size label; do
-    case "$active_backend:$source" in
-        overlayfs:*:system/odm/*|overlayfs:*:system/vendor/*|overlayfs:*:system/system_ext/*) source=${source#system/} ;;
-    esac
-    chcon "$label" "$M/$source" || bad=$((bad+1))
+    # KernelSU can move system/odm to odm and leave a relative symlink.
+    real=$(readlink -f "$M/$source")
+    case "$real" in "$M/$source"|"$M$target") ;; *) bad=$((bad+1)); continue ;; esac
+    chcon "$label" "$real" || bad=$((bad+1))
+    set -- "$@" "$target" "$real"
 done < "$M/files.tsv"
-if meta_static; then
-    touch "$M/skip_mount" || exit 1
-    case "$active_backend" in
-      overlayfs:*) [ -f "$R/extra.tsv" ] && boot_id >"$R/staged.boot" || bad=1 ;;
-      *) meta_stage || bad=1 ;;
-    esac
-    if [ "$bad" != 0 ]; then
-        echo "载荷预处理失败" > "$R/refuse"
-        boot_id > "$R/refuse.boot"
-        exit 1
-    fi
-    rm "$M/skip_mount" || exit 1
-    echo "STAGED $active_backend"
-    exit 0
+if [ "$#" != 128 ] || [ "$bad" != 0 ] ||
+   ! "$BB" timeout 3 "$NM_DIR/bin/nm" rule add --uid-range 0-9999 "$@"; then
+    echo "静态规则注册失败 files=$(($#/2)) labels=$bad" > "$R/refuse"
+    boot_id > "$R/refuse.boot"
+    exit 1
 fi
-rm -f "$M/skip_mount"
 echo "LOAD label_failures=$bad"
-
-# 游戏杜比全景声：系统 OpenSL ES / AudioFlinger 规则须在 zygote 启动前挂载
 /system/bin/sh "$M/atmosgame.sh" | tail -n 1
 exit 0

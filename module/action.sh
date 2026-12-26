@@ -51,6 +51,7 @@ eq_pids() {
 }
 
 ensure_running() {
+  [ "$(getprop debug.mio.dolby.ready)" = 1 ] && [ ! -e "$MODDIR/disable" ] && [ ! -e "$MODDIR/remove" ] || return 1
   [ -n "$(eq_pids)" ] && return 0
   echo "  (服务未运行，正在拉起 v4.1 引擎)"
   cd "$D" 2>/dev/null || return 1

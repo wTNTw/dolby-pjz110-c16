@@ -7,6 +7,9 @@ public class Scenes {
             dumpReferenceCurves();
             return;
         }
+        DynEqService.PaController stock = new DynEqService.PaController();
+        stock.tick(0, true, true, true);
+        assert !stock.pathsChecked && !stock.everWritten && "stock".equals(stock.paStatus);
         DynEqService.FlowGuard guard = new DynEqService.FlowGuard();
         assert !guard.stalled("0000",0);
         assert !guard.stalled("0000",3100);

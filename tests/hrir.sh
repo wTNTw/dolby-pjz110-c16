@@ -2,7 +2,7 @@
 set -eu
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
-cp dolby_payload/hrir.sh "$d"
+cp "$PAYLOAD/hrir.sh" "$d"
 cat >"$d/common.sh" <<'STUB'
 BB=env
 NM_DIR=$M

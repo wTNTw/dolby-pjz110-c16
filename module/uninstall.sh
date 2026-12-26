@@ -38,9 +38,12 @@ restore_reg05() {
   val=$(( hi | att ))
   printf '0x05 0x%04x\n' "$val" > "$rw" 2>/dev/null
 }
-B=/sys/devices/platform/soc/9c0000.qcom,qupv3_i2c_geni_se/990000.i2c/i2c-4
-restore_reg05 "$B/4-0034/rw" 64
-restore_reg05 "$B/4-0035/rw" 48
+# No register access on installations that never enabled PA boost.
+if [ -f /data/adb/spk-eq/pa_written ]; then
+  B=/sys/devices/platform/soc/9c0000.qcom,qupv3_i2c_geni_se/990000.i2c/i2c-4
+  restore_reg05 "$B/4-0034/rw" 64
+  restore_reg05 "$B/4-0035/rw" 48
+fi
 
 if [ "$(cat "$R/audioeffectcenter-disabled-by-module" 2>/dev/null)" = "$CENTER" ]; then
   (
@@ -60,10 +63,13 @@ for svc in mio-dolby-spat mio-dolby-log mio-dolby-codec mio-dolby-dms mio-dolby-
   setprop ctl.stop "$svc" >/dev/null 2>&1 || true
 done
 if [ -n "$NM_DIR" ] && [ -x "$NM_DIR/bin/nm" ]; then
-  for t in /system_ext/etc/vintf/manifest.xml \
-           /vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml \
-           /system/lib64/libwilhelm.so /system/lib64/libaudioflinger.so /system_ext/lib64/libgameextimpl.so; do
-    "$BB" timeout 3 "$NM_DIR/bin/nm" rule del "$t" >/dev/null 2>&1 || true
+  "$BB" timeout 3 "$NM_DIR/bin/nm" rule list | while read -r target arrow real scope; do
+    [ "$arrow" = '->' ] || continue
+    case "$real" in "$M"/*) ;; *) continue ;; esac
+    case "$scope" in
+      '[UID: 0-9999]') "$BB" timeout 3 "$NM_DIR/bin/nm" rule del --uid-range 0-9999 "$target" ;;
+      '') "$BB" timeout 3 "$NM_DIR/bin/nm" rule del "$target" ;;
+    esac
   done
 fi
 
@@ -77,6 +83,6 @@ for p in /metadata/vold/ksu/$ID /metadata/watchdog/ksu/$ID /metadata/ksu/$ID; do
 done
 /data/adb/ksud initrc refresh >/dev/null 2>&1 || true
 
-rm -rf /data/adb/spk-eq /dev/.spkeq_dex /data/vendor/dolby
+rm -rf /data/adb/spk-eq /dev/.spkeq_dex
 rm -f /data/vendor/audio/spkeq_params.bin /data/vendor/audio/spkeq_params.bin.tmp*
 rm -f /data/local/tmp/spkeq.out /data/local/tmp/op13_spkeq_bt.dex /dev/op13_spkeq_notif.dex

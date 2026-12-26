@@ -146,6 +146,7 @@ ensure_engine_conf() {
 }
 
 start_service() {
+  [ "$(getprop debug.mio.dolby.ready)" = 1 ] && [ ! -e "$MODDIR/disable" ] && [ ! -e "$MODDIR/remove" ] || return 1
   [ -n "$(eq_pids)" ] && return 0
   ensure_engine_conf
   cd "$D" 2>/dev/null || return 1
@@ -867,10 +868,10 @@ switch_renderer() (
   xml=/odm/etc/audio_effects_config.xml
   target=$(readlink -f "$MODDIR/system$xml")
   nm=/data/adb/modules/nomount/bin/nm
-  "$nm" rule list | grep -qF "$xml -> $target" || { echo "ERR NoMount"; exit 1; }
+  "$nm" rule list | grep -qxF "$xml -> $target [UID: 0-9999]" || { echo "ERR NoMount"; exit 1; }
   remap() {
-    "$nm" rule del "$xml" >/dev/null 2>&1 || :
-    "$nm" rule add "$xml" "$target" >/dev/null && cmp -s "$target" "$xml"
+    "$nm" rule del --uid-range 0-9999 "$xml" >/dev/null 2>&1 || :
+    "$nm" rule add --uid-range 0-9999 "$xml" "$target" >/dev/null && cmp -s "$target" "$xml"
   }
   src="$MODDIR/bin/$1.xml"
   lock="$D/.renderer.lock"
@@ -1292,7 +1293,7 @@ case "$cmd" in
     cmd_get "$1"
     ;;
   pose-check)
-    [ "$(getprop ro.product.model)" = PJZ110 ] && [ "$(getprop ro.build.version.sdk)" = 37 ] || exit 2
+    [ "$(getprop ro.product.model)" = PJZ110 ] && [ "$(getprop ro.build.version.sdk)" = 36 ] || exit 2
     if [ -x /data/adb/ksu/bin/busybox ]; then
       /data/adb/ksu/bin/busybox timeout 10 env LD_LIBRARY_PATH=/system/lib64:/vendor/lib64:/vendor/lib64/soundfx:/odm/lib64 "$MODDIR/bin/spatial-response" dolby track || exit $?
     else

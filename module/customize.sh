@@ -9,7 +9,7 @@ M="$MODPATH"
 
 ui_print " "
 ui_print "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-ui_print "  一加13 全场景杜比 + 扬声器精校 · v4.1"
+ui_print "  一加13 全场景杜比 + 扬声器精校 · v4.1-cos16.1"
 ui_print "  作者：600斤的立子 · All-in-One NoMount"
 ui_print "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 ui_print " "
@@ -23,24 +23,23 @@ fi
 /data/adb/ksud initrc --help >/dev/null 2>&1 || abort '当前 KernelSU 版本不支持 initrc'
 [ -x "$BB" ] || abort '缺少 KernelSU busybox'
 [ "$(getprop ro.product.model)" = PJZ110 ] || abort '只支持一加 13（PJZ110）'
-[ "$(getprop ro.build.version.sdk)" = 37 ] || abort '只支持 Android 17 (SDK 37)'
+[ "$(getprop ro.build.version.sdk)" = 36 ] || abort '只支持 Android 16 (SDK 36)'
+[ "$(getprop ro.build.fingerprint)" = 'OnePlus/PJZ110/OP5D0DL1:16/BP2A.250605.015/V.3205195-ced00f-d0523d:user/release-keys' ] || abort '只适配 PJZ110_16.0.10.501(CN01)'
 [ -d /metadata ] || abort '缺少 /metadata 分区'
 
 # 冲突模块检测（独立版杜比模块会导致同名 initrc 服务或卸载脚本冲突，即便已标记待卸载也必须先重启）
-if [ -d "/data/adb/modules/$OLD_DOLBY_ID" ]; then
+if [ -d "/data/adb/modules/$OLD_DOLBY_ID" ] || [ -d "/data/adb/modules_update/$OLD_DOLBY_ID" ]; then
   ui_print "  ✗ 检测到已安装独立杜比模块 ($OLD_DOLBY_ID)"
-  ui_print "  → v4.0 已完整内置杜比全栈且移除第三方 App，无需重复安装"
+  ui_print "  → 本版已完整内置杜比全栈且移除第三方 App，无需重复安装"
   ui_print "  → 请先在 KernelSU 中卸载 dolby_pjz110_fix 并重启，再刷入本模块"
   abort "! 请先卸载 $OLD_DOLBY_ID 并重启"
 fi
 [ ! -d "/data/adb/modules/$OLD_ID" ] || abort "请先卸载旧杜比模块 ($OLD_ID) 并重启"
 [ ! -d "/data/adb/modules/$TEST_ID" ] || abort "请先卸载测试版 ($TEST_ID) 并重启"
 
-backend=$(meta_detect) || abort "元模块未适配、已停用或校验失败（默认需 NoMount 2.3.1+）"
+backend=$(meta_detect) || abort "需要启用 NoMount 2.4.0+ 并确认驱动可用"
+[ "$backend" = nomount ] || abort "ColorOS 16 版只支持 NoMount"
 echo "$backend" > "$M/backend" || abort "无法保存元模块状态"
-if [ "$backend" != nomount ]; then
-  ui_print "  ⚠ 检测到实验元模块 ${backend%%:*}（仅离线模拟路径，未在实机冷启动验证）"
-fi
 
 if [ ! -f "$MODPATH/spk-eq.dex" ] || [ ! -f "$MODPATH/bin/spkeq" ] || { [ ! -f "$MODPATH/system/odm/lib64/soundfx/libspkeqaidl.so" ] && [ ! -f "$MODPATH/odm/lib64/soundfx/libspkeqaidl.so" ]; }; then
   abort "! 安装包不完整，已终止刷入"
@@ -80,21 +79,17 @@ old_payload() {
   done
   return 1
 }
-rules=
-if ! meta_static; then rules=$("$NM_DIR/bin/nm" rule list 2>/dev/null) || rules=; fi
+rules=$("$BB" timeout 3 "$NM_DIR/bin/nm" rule list 2>/dev/null) || abort '无法查询 NoMount 规则'
 reused=0
 while IFS="$tab" read -r source target size label; do
   [ -f "$MODPATH/$source" ] && [ "$(stat -c %s "$MODPATH/$source")" = "$size" ] || abort "载荷与开机清单不一致：$source"
+  owner=$(printf '%s\n' "$rules" | awk -v t="$target" '$1==t && $2=="->" {print $3}')
+  case "$owner" in
+    "$prev/$source"|"$prev$target"|"") ;;
+    *) abort "其他 NoMount 规则占用：$target" ;;
+  esac
   case "$target" in /system_ext/lib64/*/*) continue ;; /system_ext/lib64/*) ;; *) continue ;; esac
   [ -e "$target" ] || continue
-  if ! meta_static; then
-    owner=$(printf '%s\n' "$rules" | awk -v t="$target" '$1==t && $2=="->" {print $3}')
-    case "$owner" in
-      "$prev/$source"|"$prev$target") continue ;;
-      "") ;;
-      *) abort "其他 NoMount 规则占用：$target" ;;
-    esac
-  fi
   old_payload "$source" "$target" || abort "同名库无法核实为本模块旧版：$target，请提供安装日志与元模块版本"
   reused=$((reused+1))
 done < "$MODPATH/files.tsv"
@@ -108,19 +103,25 @@ while IFS="$tab" read -r source target stock ours label; do
   [ "$(sha "$MODPATH/early/$source")" = "$ours" ] || abort "安装包清单校验失败：$source"
 done < "$MODPATH/early/vintf.tsv"
 
-# /odm/etc/audio_effects_config.xml 直接由本模块通过元模块覆盖，不再因原厂小版本哈希差异拦装
-if [ "$backend" = nomount ]; then
-  ui_print "  ✓ 设备、NoMount 2.3.1+ 与系统清单校验通过（audio_effects_config.xml 将由模块直接覆盖）"
-else
-  ui_print "  ✓ 设备、元模块(${backend%%:*})与系统清单校验通过（audio_effects_config.xml 将由模块直接覆盖）"
-fi
+# 安装不应抹掉未知第三方音效或厂商原有解码器。仅接受原厂或上次安装的内容。
+. "$M/stock.conf"
+check_config() {
+  local target="$1" expected="$2" current
+  current=$(sha "$target")
+  [ "$current" = "$expected" ] && return 0
+  old_payload "system$target" "$target" && return 0
+  abort "系统配置与适配版本不同：$target"
+}
+check_config /odm/etc/audio_effects_config.xml "$EFFECTS_STOCK"
+check_config /vendor/etc/media_codecs_vendor_audio.xml "$CODECS_STOCK"
+ui_print "  ✓ ColorOS 16、NoMount 2.4+、双清单和音频配置校验通过"
 
 # 保留用户此前切换的系统空间音频渲染器偏好（oplus.xml 与 dolby.xml 字节数一致，不影响 gate.sh）
 old_xml="$prev/system/odm/etc/audio_effects_config.xml"
 [ -f "$old_xml" ] || old_xml="$prev/odm/etc/audio_effects_config.xml"
 if [ -f "$old_xml" ] && grep -qF "libOplusSpatializerAidl_DKY.so" "$old_xml" \
    && [ -f "$MODPATH/bin/oplus.xml" ]; then
-  cp -f "$MODPATH/bin/oplus.xml" "$MODPATH/system/odm/etc/audio_effects_config.xml"
+  cp -f "$MODPATH/bin/oplus.xml" "$MODPATH/system/odm/etc/audio_effects_config.xml" || abort "恢复渲染器失败"
   ui_print "  ✓ 已保留原厂系统空间音频渲染器偏好"
 fi
 
@@ -133,30 +134,17 @@ for f in "$MODPATH"/*.sh "$MODPATH"/early/*.sh "$MODPATH/bin/spkeq" "$MODPATH/bi
   [ -f "$f" ] && set_perm "$f" 0 0 0755
 done
 
-if meta_static; then
-  mkdir -p "$M/.runtime" || abort "暂存失败"
-  # Keep a pending renderer choice even when the old XML is not switched yet.
-  if [ "$old_backend" = "$backend" ] && [ -f "$prev/.runtime/renderer" ]; then
-    choice=$(cat "$prev/.runtime/renderer")
-    case "$choice" in
-      dolby|oplus) echo "$choice" > "$M/.runtime/renderer" || abort "无法保留渲染器选择" ;;
-    esac
-  fi
-  case "$backend" in
-    overlayfs:*)
-      meta_stage || abort "镜像内容生成失败，请检查原厂文件"
-      [ ! -e "$M/skip_mount" ] || abort "skip_mount 会阻止镜像复制"
-      for part in odm vendor system_ext; do
-        [ ! -e "$M/$part" ] && [ ! -L "$M/$part" ] &&
-          mv "$M/system/$part" "$M/$part" || abort "分区准备失败 $part"
-      done
-      ;;
-  esac
-fi
+# initrc 先展开为真实路径，再写入早期目录；不得留下未渲染的模板。
 
 # 5. 安装 preinit 早期检查与开机守护（先在临时目录校验完整再切入，避免中途失败破坏线上 preinit）
 P=$(pick_preinit_dir)
 [ ! -L "$P" ] || abort '早期目录是符号链接，已停止'
+echo "$P" > "$MODPATH/preinit-path" || abort "写入早期路径失败"
+sed -i "s|@PREINIT@|$P|g" "$MODPATH/initrc/dolby.rc" || abort '写入启动配置失败'
+grep -q '@PREINIT@' "$MODPATH/initrc/dolby.rc" && abort '启动配置不完整'
+for script in early gate; do
+  grep -qF "/system/bin/sh $P/$script.sh" "$MODPATH/initrc/dolby.rc" || abort '早期启动路径错误'
+done
 P_STAGE="${P}.new.$$"
 rm -rf "$P_STAGE"
 mkdir -p "$P_STAGE" || abort '无法创建早期暂存目录'
@@ -183,9 +171,6 @@ chmod 0755 "$P" "$P"/*.sh
 rm -rf "$P_STAGE"
 rm -f "$P/blocked" "$P/boot_try" "$P/rebooted" "$P/skip"
 sync
-echo "$P" > "$MODPATH/preinit-path"
-sed -i "s|@PREINIT@|$P|g" "$MODPATH/initrc/dolby.rc" || abort '写入启动配置失败'
-grep -q '@PREINIT@' "$MODPATH/initrc/dolby.rc" && abort '启动配置不完整'
 ui_print "  ✓ 开机早期校验 (early/gate) 与 initrc 服务就绪"
 
 # 6. 初始化持久化配置（完整保留用户旧设置）
@@ -261,18 +246,15 @@ for f in engine.conf conf mbc limiter dolby_stack.conf; do
   [ -f "$CONF_DIR/$f" ] && chmod 644 "$CONF_DIR/$f"
 done
 
-# 默认 skip_mount，开机早期检查通过后由 post-fs-data.sh 放行挂载
-case "$backend" in
-  overlayfs:*) ui_print "  ℹ OverlayFS 镜像由元模块安装钩子生成，运行时改动需重装" ;;
-  *) touch "$MODPATH/skip_mount" ;;
-esac
-if ! meta_static && [ -d "/data/adb/modules/$ID/.runtime" ]; then
+# 不让元模块把整个 system/ 目录全局挂载。
+touch "$MODPATH/skip_mount" || abort '无法设置 skip_mount'
+if [ -d "/data/adb/modules/$ID/.runtime" ]; then
   cp -a "/data/adb/modules/$ID/.runtime" "$MODPATH/"
 fi
 rm -f "$MODPATH/.runtime/player.off"
 
 ui_print " "
-ui_print "  ✦ v4.1 一体化安装完成！重启手机即可生效"
+ui_print "  ✦ v4.1-cos16.1 一体化安装完成！重启手机即可生效"
 ui_print "  ✦ 杜比全栈 + 20段GEQ + GameDAP + AC-4/HRIR/游戏全景声均已集成至 WebUI"
 ui_print "  ✦ 无需第三方杜比 App，开机失败一次自动安全回退原厂"
 ui_print " "

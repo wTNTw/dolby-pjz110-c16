@@ -37,7 +37,7 @@ log "=== 一加13 全场景杜比 + 扬声器精校 v4.1 启动 ==="
 P=$(preinit_dir)
 
 # 1. AC-4 与 HRIR 规则（重启清空，每次开机恢复）
-if [ -n "$P" ] && is_active; then
+if [ -n "$P" ] && is_active && [ ! -e "$P/blocked" ] && [ ! -e "$M/disable" ] && [ ! -e "$M/remove" ]; then
   # Prepare IMS and tuning even if MC will only be enabled after boot.
   mc=0
   if [ "$(conf AC4_MC)" != 0 ] && [ "$(conf FIX_SPAT)" != 0 ]; then mc=12; fi
@@ -59,6 +59,22 @@ while [ "$(getprop sys.boot_completed)" != "1" ] && [ $i -lt 120 ]; do
   sleep 1; i=$((i+1))
 done
 log "boot_completed 就绪（${i}s）"
+
+# 未通过本次开机的检查时不能启动调音服务或触碰功放。
+[ -n "$P" ] || { log "NO_PREINIT"; exit 0; }
+
+if [ "$(getprop sys.boot_completed)" != 1 ]; then
+  echo 'BOOT_NOT_COMPLETED'; note '开机没有完成'; exit 0
+fi
+if ! is_active || [ "$(getprop debug.mio.dolby.ready)" != 1 ] || [ -e "$P/blocked" ]; then
+  why=$(cat "$P/skip" 2>/dev/null)
+  set_status "未生效：${why:-没有运行早期检查}"
+  echo "INACTIVE $why"
+  note "本次开机杜比未生效：${why:-没有运行早期检查}"
+  /system/bin/sh "$M/oplus-center.sh" restore
+  exit 0
+fi
+[ ! -e "$M/disable" ] && [ ! -e "$M/remove" ] || exit 0
 
 # 3. 清理旧实例并拉起 DynEqService（扬声器精校 + 杜比统一控制守护进程）
 for round in 1 2 3; do
@@ -84,19 +100,7 @@ else
 fi
 
 # 4. 杜比全栈开机稳定性校验（完全兼容 early/gate 熔断机制）
-[ -n "$P" ] || { log "NO_PREINIT"; exit 0; }
 exec > "$R/service.log" 2>&1
-if [ "$(getprop sys.boot_completed)" != 1 ]; then
-  echo 'BOOT_NOT_COMPLETED'; note '开机没有完成'; exit 0
-fi
-if ! is_active; then
-  why=$(cat "$P/skip" 2>/dev/null)
-  set_status "未生效：${why:-没有运行早期检查}"
-  echo "INACTIVE $why"
-  note "本次开机杜比未生效：${why:-没有运行早期检查}"
-  /system/bin/sh "$M/oplus-center.sh" restore
-  exit 0
-fi
 
 set -- $(cat "$P/boot_try" 2>/dev/null)
 echo "completed ${2:-1}" > "$P/boot_try.tmp" && mv -f "$P/boot_try.tmp" "$P/boot_try" && sync
@@ -106,8 +110,12 @@ tab=$(printf '\t')
 sha() { set -- $(sha256sum "$1" 2>/dev/null); echo "$1"; }
 . "$M/audio-health.sh"
 bad=
-if ! audio_stable; then
+if [ -z "$(eq_pids)" ]; then
+  bad='DynEqService 未运行'
+elif ! audio_stable; then
   bad='开机稳定性观察期间音频进程退出或重启'
+elif [ -z "$(eq_pids)" ]; then
+  bad='DynEqService 在稳定性观察期间退出'
 elif audio_crashed; then
   bad='本次开机有音频进程崩溃记录'
 elif [ -e "$P/blocked" ]; then
@@ -115,9 +123,12 @@ elif [ -e "$P/blocked" ]; then
   exit 1
 fi
 if [ -z "$bad" ]; then
+  manifests=0
   while IFS="$tab" read -r source target stock ours label; do
     [ "$(sha "$target")" = "$ours" ] || { bad="系统清单没有保持替换：$target"; break; }
+    manifests=$((manifests+1))
   done < "$P/vintf.tsv"
+  [ -n "$bad" ] || [ "$manifests" = 2 ] || bad='双清单记录不完整'
 fi
 
 setprop ctl.start mio-dolby-crash

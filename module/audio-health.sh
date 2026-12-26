@@ -3,7 +3,7 @@
 # alone cannot distinguish a framework restart during boot from a crash.
 audio_snapshot() {
     local svc pid ticks
-    for svc in vendor.audio-hal-aidl audioserver mio-dolby-codec mio-dolby-hidl mio-dolby-dms; do
+    for svc in hwservicemanager vendor.audio-hal-aidl audioserver mio-dolby-codec mio-dolby-hidl mio-dolby-dms; do
         pid=$(getprop "init.svc_debug_pid.$svc")
         case "$pid" in ''|*[!0-9]*) return 1 ;; esac
         [ "$(getprop "init.svc.$svc")" = running ] || return 1

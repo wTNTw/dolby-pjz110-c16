@@ -18,7 +18,7 @@ const path = require('path');
 const { chromium } = require('playwright-core');
 
 const repoRoot = path.resolve(__dirname, '..');
-const htmlUrl = 'file://' + path.join(repoRoot, 'module', 'webroot', 'index.html');
+const htmlUrl = require('url').pathToFileURL(path.join(repoRoot, 'module', 'webroot', 'index.html')).href;
 const curvesPath = process.argv[2];
 
 function makeBundle(overrides) {
@@ -136,9 +136,9 @@ function makeBundle(overrides) {
 
 (async () => {
   const browser = await chromium.launch({
-    executablePath: '/usr/bin/google-chrome',
+    executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome',
     headless: true,
-    args: ['--no-sandbox', '--disable-gpu']
+    args: ['--disable-gpu']
   });
   try {
     const page = await browser.newPage({ viewport: { width: 412, height: 915 } });

@@ -4,6 +4,11 @@ cd "$(dirname "$0")/.."
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 jar=${ANDROID_JAR:-${ANDROID_SDK_ROOT:-$HOME/.local/opt/android-sdk}/platforms/android-36/android.jar}
+ver=$(sed -n 's/^version=//p' module/module.prop)
+pkg="spk-eq-$ver.zip"
+export PAYLOAD="$out/pkg"
+python3 tests/check.py
+unzip -q "$pkg" -d "$PAYLOAD"
 javac --release 17 -nowarn -cp "$jar" -d "$out" src/DynEqService.java tests/Rotation.java tests/Scenes.java tests/DapProbe.java tests/LevelProbe.java tests/Silence.java tests/SpeakerSilence.java tests/SpeakerPresets.java tests/SpatialSilence.java tests/AndroidPlayer.java tests/Ac4Channels.java
 java -ea -cp "$out:$jar" Scenes
 java -ea -cp "$out:$jar" Rotation
@@ -19,10 +24,13 @@ bash tests/health.sh
 bash tests/hrir.sh
 bash tests/spat-monitor.sh
 bash tests/ac4-switch.sh
-for script in module/service.sh dolby_payload/spat.sh; do bash -n "$script"; done
-python3 tests/check.py
+for script in "$PAYLOAD"/*.sh "$PAYLOAD"/early/*.sh "$PAYLOAD/bin/spkeq"; do bash -n "$script"; done
+python3 tests/install_upgrade.py "$pkg"
 python3 tests/config.py
 java -ea -cp "$out:$jar" Scenes --dump-curves > "$out/curves.json"
-if [ -x /usr/bin/google-chrome ] && [ -d /home/lizi/.npm/_npx/a1722018f28f9df2/node_modules/playwright-core ]; then
-  NODE_PATH=/home/lizi/.npm/_npx/a1722018f28f9df2/node_modules node tests/webui.js "$out/curves.json"
+if [ -n "${CURVES_OUT:-}" ]; then cp "$out/curves.json" "$CURVES_OUT"; fi
+if [ -x "${CHROME_BIN:-/usr/bin/google-chrome}" ] && node -e 'require.resolve("playwright-core")' 2>/dev/null; then
+  node tests/webui.js "$out/curves.json"
+else
+  echo 'SKIP browser: set CHROME_BIN and install playwright-core to run tests/webui.js'
 fi
