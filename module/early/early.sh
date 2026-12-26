@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 开机最早阶段运行：全部检查通过才替换两个系统清单。
+# 开机最早阶段运行：全部检查通过才替换系统清单（clearkey 清单里合入杜比声明）。
 # 任何一步不对就什么都不做，手机按原系统启动。
 P=${0%/*}
 T=/dev/.mio_dolby
@@ -33,7 +33,7 @@ while IFS="$tab" read -r source target stock ours label; do
     [ "$(sha "$P/$source")" = "$ours" ] || skip "模块清单损坏：$source"
     n=$((n+1))
 done < "$P/vintf.tsv"
-[ "$n" = 2 ] || skip '清单记录不完整'
+[ "$n" = 1 ] || skip '清单记录不完整'
 
 # 开机计数：started = 上次没开进系统；completed = 开进去了但没通过稳定检查
 set -- $(cat "$P/boot_try" 2>/dev/null)

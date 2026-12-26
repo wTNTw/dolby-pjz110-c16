@@ -7,7 +7,7 @@ M="$MODPATH"
 /data/adb/ksud initrc --help >/dev/null 2>&1 || abort '这个 KernelSU 不支持 initrc'
 [ -x "$BB" ] || abort '缺少 KernelSU busybox'
 [ "$(getprop ro.product.model)" = PJZ110 ] || abort '只支持一加 13（PJZ110）'
-[ "$(getprop ro.build.version.sdk)" = 37 ] || abort '只支持 Android 17'
+[ "$(getprop ro.build.version.sdk)" = 36 ] || abort '只支持 Android 16'
 [ ! -d "/data/adb/modules/$OLD_ID" ] || abort '请先卸载原来的杜比模块并重启'
 [ ! -d "/data/adb/modules/$TEST_ID" ] || abort '请先卸载之前的测试版（dolby_pjz110_nm）并重启'
 problem=$(nomount_problem)

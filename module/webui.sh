@@ -48,12 +48,13 @@ files() {
 }
 
 vintf() {
-    local source target stock ours label bad way
+    local source target stock ours label bad way cnt
     while IFS="$tab" read -r source target stock ours label; do
         if [ "$(sha "$target")" != "$ours" ]; then bad="$bad；没有替换：$target"
         elif grep -qF " $target " /proc/1/mountinfo; then way='（挂载方式）'; fi
     done < "$M/early/vintf.tsv"
-    if [ -z "$bad" ]; then item run good 系统清单 "2 份都已替换$way"; else item run bad 系统清单 "${bad#；}"; fi
+    cnt=$(grep -c . "$M/early/vintf.tsv" 2>/dev/null)
+    if [ -z "$bad" ]; then item run good 系统清单 "${cnt} 份都已替换$way"; else item run bad 系统清单 "${bad#；}"; fi
 }
 
 # 系统播放器日志里最后一条，去掉开头的开机秒数

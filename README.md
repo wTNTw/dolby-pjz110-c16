@@ -6,7 +6,9 @@
 
 面向 **一加 13（PJZ110）· Android 17（ColorOS 17）· KernelSU + NoMount** 的杜比全景声模块修复、二进制补丁与构建源码。
 
-当前版本：`1.7.0`（`versionCode 138`）。已适配系统：`PJZ110_17.0.1.202(CN01)`、`PJZ110_17.0.2.300(CN01)`。原模块作者：科比；修复与增强：Andrea-lyz。
+> **本分支（`port/pjz110-sdk36`）已移植到 PJZ110 的 ColorOS 16 / Android 16（SDK 36，`PJZ110_16.0.10.501(CN01)`）**：构建校验表、系统播放器补丁、游戏杜比补丁与 `module/` 白名单均以本机 Android 16 为准；正文中涉及 17.0.x 的数值作为上游历史记录保留。
+
+当前版本：`1.7.1`（`versionCode 139`）。本分支适配系统：`PJZ110_16.0.10.501(CN01)`（ColorOS 16 / Android 16）。上游版本已适配系统：`PJZ110_17.0.1.202(CN01)`、`PJZ110_17.0.2.300(CN01)`。原模块作者：科比；修复与增强：Andrea-lyz。
 
 **从 1.6.1 或更早更新**：先把 NoMount 更新到 2.4.0。用游戏杜比全景声的，更新重启后要在 KernelSU 里打开本模块的页面，在「游戏」页添加游戏（名单默认是空的），见 [游戏杜比全景声](#游戏杜比全景声)。
 
@@ -361,7 +363,7 @@ curl -fL -o "一加13官方c17103杜比全景+解码器_KSU_1.zip" \
 python3 build_app.py          # 生成 app/out/（首次会生成本地签名或使用 KEYSTORE_PATH）
 python3 build.py              # 生成 dist/dolby_pjz110_fix-1.7.0.zip
 python3 patch/run_hook_ac4.py # AC-4 补丁逐条指令仿真（1555 项，100% 指令覆盖）
-bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（265 项）
+bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（260 项）
 ```
 
 ---
@@ -371,7 +373,7 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（265 �
 推送 `v*` 标签（如 `git tag v1.7.0 && git push origin v1.7.0`）或在 Actions 页面手动触发 **Release** 即可自动创建 GitHub Release 并附带 `CHANGELOG.md` 对应章节和 `SHA256SUMS.txt`（打出完整模块包时还会附上在线更新用的 `update.json`、`changelog.md`，见下方 [在线更新](#在线更新kernelsu-updatejson)）：
 
 - **默认模式（不配 Secrets）**：自动验证全部开源补丁与单测，并发布 `dolby-pjz110-fix-patches-<tag>.tar.gz`；完整模块包可手动附到 Release 页面。
-- **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,555 + 265 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：
+- **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,555 + 260 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：
   - **推荐（私有资产仓库）**：
     - `ASSETS_TOKEN`：仅对私有资产仓（默认 `<owner>/<repo>-assets`、标签 `base-v1`）有 `Contents: Read-only` 权限的 Fine-grained PAT。该 Release 需含 `orig_dolby_ksu.zip`、`liboplusmediaplayerservice.so`、`libmediaplayerservice.so`，以及游戏杜比的 `libswgamedap.so`、`libspatializerparamstorage.so`、`libgameextimpl.so`（同名平铺上传）
     - `APK_KEYSTORE_B64`：`base64` 编码的 PKCS12 签名密钥库（可选配 `APK_KEYSTORE_PASS` / `APK_KEY_ALIAS`）

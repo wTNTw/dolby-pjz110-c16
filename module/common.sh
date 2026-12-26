@@ -7,7 +7,7 @@ NM_DIR=/data/adb/modules/nomount
 NM_MIN=875   # 官方 v2.4.0 的版本码；要用它的 nm rule add --uid / --uid-range
 DOLBY_APP=org.lunaris.dolby
 LOGS=/data/adb/$ID/logs
-BASE_DESC='杜比音效和解码。只用于一加 13（PJZ110）、Android 17，需要 NoMount 2.4.0 或更新。'
+BASE_DESC='杜比音效和解码。只用于一加 13（PJZ110）、Android 16（ColorOS 16），需要 NoMount 2.4.0 或更新。'
 
 NM_SYS_UID=0-9999
 nm_add_system() { timeout 3 "$NM_DIR/bin/nm" rule add --uid-range "$NM_SYS_UID" "$@"; }

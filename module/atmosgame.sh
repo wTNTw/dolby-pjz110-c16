@@ -2,16 +2,16 @@
 # 游戏的杜比全景声（Dolby Atmos Game，例如三角洲行动）：
 # 游戏里的杜比插件用 OpenSL ES 建一个 8 声道、48k、float、5.1.2 的播放器，建得出来才开全景声。
 # 系统的 OpenSL ES（/system/lib64/libwilhelm.so）里 OPLUS 加了两处：
-#   1. checkAtmosGameSupport（0x1e468）：ro.oplus.audio.effect.type 含 audiox（本机是 audiox_merge）就一律拒绝，
+#   1. checkAtmosGameSupport（0x21754）：ro.oplus.audio.effect.type 含 audiox（本机是 audiox_merge）就一律拒绝，
 #      否则还要 libgameextimpl.so（本机没有）点头。
-#   2. 建 5.1.2 播放器时给音轨标 AUDIO_FLAG_NEVER_SPATIALIZE（0x1f0bc：mov w8,#0x8000），
+#   2. 建 5.1.2 播放器时给音轨标 AUDIO_FLAG_NEVER_SPATIALIZE（0x1f1f4：mov w8,#0x8000），
 #      音频策略因此不交给手机自带的空间音频。
 # 档位（config.conf 的 ATMOS_GAME）：
 #   0 不改。
 #   1 第 1 处改成“直接返回可以”（mov w0,#1; ret），第 2 处改成不标（mov w8,#0）：5.1.2 交给空间音频。
 #   2 只改第 1 处：5.1.2 由系统按固定方式混成双声道。
 #   3 官方路线（默认），和一加 11 这类官方杜比机一样：5.1.2 由杜比的游戏音效（DAP_game）渲染成双声道。
-#     - libwilhelm 0x21600：跳过 audiox 那道检查（cbnz x0 -> b 0x21640），交给 libgameextimpl.so 判断；
+#     - libwilhelm 0x217b8：跳过 audiox 那道检查（cbnz x0 -> b 0x2180c），交给 libgameextimpl.so 判断；
 #       第 2 处照原样标“不做空间音频”。
 #     - 挂上一加 11 的 libgameextimpl.so：它看系统里有游戏音效就说支持，并在 AudioFlinger 混音时建游戏音效。
 #     - AudioFlinger（/system/lib64/libaudioflinger.so）只在 ro.oplus.audio.effect.type 等于 dolby 时
@@ -27,16 +27,18 @@ M=${0%/*}
 . "$M/common.sh"
 NM="$NM_DIR/bin/nm"
 L=/system/lib64/libwilhelm.so
-STOCK_SHA=c08c48db4a1dff28c0c254fe6343d62593b59f640449eefb219bb8380db2e270   # PJZ110 原厂（17.0.1.202 与 17.0.2.300 相同）
-OUT_SHA1=cfe814813c1f979687bef715d812fb0517d1f02a615319a279151783b83b8d65    # 两处都改
-OUT_SHA2=db7ed8df42f65ac0b9b74a13f2b9dd31d46ffb23ea38fd49317eb56747660f50    # 只改第 1 处
-OUT_SHA3=8790b23ed790c4501a6fcd50af7bbba77cdb437735353f0118faae4c1846b1a7    # 官方路线
+STOCK_SHA=20dd553ebefaca76a30461f7c5ee61f67514d4d8ba0aac1b3ee82eb9eed9b729   # PJZ110 原厂（16.0.10.501 / ColorOS 16）
+OUT_SHA1=0c45c943e82c268ce7f379a8169c25f33c8401702213ffe443f1221bba98a72c    # 两处都改
+OUT_SHA2=0a60c70a4ff9de2cbb23fd1758c85544c58498507c748868c01a3dc387f39040    # 只改第 1 处
+OUT_SHA3=094956bff5e0134dbefd3486b0c7dec7ab5a4839bcbad4874fa92968726e1d90    # 官方路线
 AF=/system/lib64/libaudioflinger.so
-# AudioFlinger 每个系统版本一对：原厂、改完。三处偏移这几版相同（17.0.2.300 只是日志行号变了，补丁点前后指令一致）
+# AudioFlinger 每个系统版本一对：原厂、改完。三处偏移按版本分别登记
 AF_STOCK_1=7047c0b614c36bca02ae74d356bd3d7aba69245508575ec6c3b1c2aa7174736f    # PJZ110 17.0.1.202 原厂
 AF_OUT_1=92bd59827012cc78da7907c1cdd6ee61629b35573b083e75ea3472e958ce0b9b      # 改完
 AF_STOCK_2=cd312c7c505b87d0c5e3dabef8e828bded61100a5210bdf7fa72461e125db480    # PJZ110 17.0.2.300 原厂
 AF_OUT_2=1809804c3b7538e43aae54b5745885731dd3bf299c0b30c270a815c272f4bb87      # 改完
+AF_STOCK_3=ab5a7d2ea77687063b3b2e8b74310fa9e896eafc96e281f09a1fe9f2d1ed1b9b    # PJZ110 16.0.10.501（ColorOS 16）原厂
+AF_OUT_3=5365239d4ed7cc0712b2dd06d69f48bd58a310a6ca5d10859d0ef765331202b8      # 改完
 GX=/system_ext/lib64/libgameextimpl.so
 GX_FILE="$M/atmosgame/libgameextimpl.so"
 GX_SHA=31a368f979d6b36df3241ada2acb27f74bf3a8926910250a948eb34db175754c       # 一加 11（PHB110）原厂
@@ -129,9 +131,9 @@ del "$L" "$AF" "$GX" || fail "撤回旧规则失败"
 OUT="$M/atmosgame/libwilhelm$v.so"
 eval want=\$OUT_SHA$v
 case $v in
-    1) make "$L" "$STOCK_SHA" "$OUT" "$OUT_SHA1" '124008:\040\000\200\122\300\003\137\326' '127164:\010\000\200\122' ;;
-    2) make "$L" "$STOCK_SHA" "$OUT" "$OUT_SHA2" '124008:\040\000\200\122\300\003\137\326' ;;
-    3) make "$L" "$STOCK_SHA" "$OUT" "$OUT_SHA3" '136704:\020\000\000\024' ;;
+    1) make "$L" "$STOCK_SHA" "$OUT" "$OUT_SHA1" '137044:\040\000\200\122\300\003\137\326' '127476:\010\000\200\122' ;;
+    2) make "$L" "$STOCK_SHA" "$OUT" "$OUT_SHA2" '137044:\040\000\200\122\300\003\137\326' ;;
+    3) make "$L" "$STOCK_SHA" "$OUT" "$OUT_SHA3" '137144:\025\000\000\024' ;;
 esac || fail "$(why $? '系统 OpenSL ES 库')"
 if [ "$v" = 3 ]; then
     AOUT="$M/atmosgame/libaudioflinger.so"
@@ -139,10 +141,11 @@ if [ "$v" = 3 ]; then
     case "$(sha "$AF")" in
         "$AF_STOCK_1"|"$AF_OUT_1") n=1 ;;
         "$AF_STOCK_2"|"$AF_OUT_2") n=2 ;;
+        "$AF_STOCK_3"|"$AF_OUT_3") n=3 ;;
         *) fail "$(why 2 '系统 AudioFlinger 库')" ;;
     esac
     eval "af_stock=\$AF_STOCK_$n af_out=\$AF_OUT_$n"
-    make "$AF" "$af_stock" "$AOUT" "$af_out" "1352804:$NOP" "1364172:$NOP" "1383612:$NOP" || fail "$(why $? '系统 AudioFlinger 库')"
+    make "$AF" "$af_stock" "$AOUT" "$af_out" "1381928:$NOP" "1387520:$NOP" "1408684:$NOP" || fail "$(why $? '系统 AudioFlinger 库')"
     [ "$(sha "$GX_FILE")" = "$GX_SHA" ] || fail '模块里的 libgameextimpl.so 不对'
     [ ! -e "$GX" ] || fail '系统已有 libgameextimpl.so，不覆盖'
     mount_rule "$AF" "$AOUT" "$af_out" || fail 'AudioFlinger 规则没挂上'

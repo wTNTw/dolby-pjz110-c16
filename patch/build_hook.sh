@@ -25,7 +25,9 @@ for h in hook hook_dms hook_ac4 hook_gdp; do
   "$B/llvm-readelf$EXE" -SW out/$h.elf | grep -E '\.(text|data|bss|rodata|got)' || true
   sha256sum out/$h.bin; stat -c '%s 字节' out/$h.bin
 done
-"$B/clang$EXE" --target=aarch64-linux-android30 -c nuplayer.S -o out/nuplayer.o
-"$B/ld.lld$EXE" -T nuplayer.ld -nostdlib -static --no-dynamic-linker out/nuplayer.o -o out/nuplayer.elf
-"$B/llvm-objcopy$EXE" -O binary --only-section=.text out/nuplayer.elf out/nuplayer.bin
-sha256sum out/nuplayer.bin; stat -c '%s 字节' out/nuplayer.bin
+for n in nuplayer nuplayer16; do
+  "$B/clang$EXE" --target=aarch64-linux-android30 -c $n.S -o out/$n.o
+  "$B/ld.lld$EXE" -T $n.ld -nostdlib -static --no-dynamic-linker out/$n.o -o out/$n.elf
+  "$B/llvm-objcopy$EXE" -O binary --only-section=.text out/$n.elf out/$n.bin
+  sha256sum out/$n.bin; stat -c '%s 字节' out/$n.bin
+done

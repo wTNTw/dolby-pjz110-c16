@@ -1,5 +1,14 @@
 # 更新修复日志
 
+## 1.7.1：移植到 PJZ110 ColorOS 16 / Android 16（SDK 36）
+- 适配 `PJZ110_16.0.10.501(CN01)`（Android 16 / SDK 36）；`customize.sh` 机型/系统白名单、`common.sh` 与 `module.prop` 说明更新，模块版本升到 1.7.1（139）。
+- 本机元模块确认是 **NoMount v2.4.0（versionCode 896）**，KernelSU busybox 与 `ksud initrc` 均可用；完整保留 `early.sh` / `gate.sh` / `service.sh` 的开机计数、版本指纹锁定与失败自动停用保护。
+- VINTF：只替换 `/vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml`（合入杜比 HIDL/AIDL 与 Codec2 声明）；不再替换 `/system_ext/etc/vintf/manifest.xml`（本机 Android 16 原厂清单已是新格式，底包 831 字节旧清单不兼容），`early.sh`/`gate.sh`/`webui.sh` 同步为 1 份清单。
+- `audio_effects_config.xml`、`media_codecs_vendor_audio.xml`、空间音频房间模型本机原厂 SHA 与仓库一致，合并与 HRIR 校验不变；空间音频日志 tag 仍为 `OplusSpatEffect_AIDL`，`spat.sh`/`audioinfo` 格式兼容。
+- 系统播放器补丁重定位：`liboplusmediaplayerservice.so`（`af107857…`）AC3/E-AC3 两处改到 `0x1b698` / `0x1c080`；`libmediaplayerservice.so`（`fa703740…`）新增 Android 16 版本，调用处在 `0xd68cc`（`ldrb w8, [x28, #0x241]`），新增 `patch/nuplayer16.S` / `nuplayer16.ld`，补丁放在 `0x1819a0`。
+- 游戏杜比全景声补丁重定位：`libwilhelm.so`（`20dd553e…`）改为 `0x21754` / `0x217b8` / `0x1f1f4`；`libaudioflinger.so`（`ab5a7d2e…`）三处改为 `0x151628` / `0x152c00` / `0x157eac`；`ATMOS_GAME` 默认仍为 3，重新计算并登记全部原厂/结果 SHA-256。
+- 离线测试同步为 `16.0.10.501`：`patch/run_hook_ac4.py` 1,555 项 0 失败、`run_hook_dms.py` 99 项 0 失败、`test_audioinfo.py` 82 项 0 失败、`run_java.py` 全通过、`tests/simulate.sh` 260 项 0 失败。
+
 ## 原版
 科比的「一加13官方c17103杜比全景+解码器」KSU 模块：杜比音效、AC4 / E-AC3 解码器、杜比 App。
 

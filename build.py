@@ -8,32 +8,30 @@ SRC = os.path.join(HERE, '一加13官方c17103杜比全景+解码器_KSU_1.zip')
 SRC_SHA = '6a3af66bb7e6a013d1feb50f9495186587e403e641ee98c4b7daa06c6b6eb86d'
 MOD = os.path.join(HERE, 'module')
 DIST = os.path.join(HERE, 'dist')
-STOCK = {  # 2026-12-02 从 PJZ110_17.0.1.202(CN01) 读到的原文件校验值
-    '/system_ext/etc/vintf/manifest.xml': '9e43a7c680edb0fb0da3fbe18ae72ccc77ecf7b189e319bb777fe339ba40d9ee',
+STOCK = {  # 2026-12-26 从 PJZ110_16.0.10.501(CN01)（ColorOS 16 / Android 16）读到的原文件校验值
+    # /system_ext/etc/vintf/manifest.xml：本机已是较新格式（vendor-ndk 30-34 + hidl max-level），不再替换，只替换 clearkey 清单
     '/vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml': '287c7bb198db160e2f2f43f2ad8e252e45994232b9e49defeb7f435de00592e0',
     '/odm/etc/audio_effects_config.xml': 'f80ad6eff3f9ea5de7e7500ba8159df2d02052b37d031d8f35e1475603664eea',
 }
 VINTF = [
-    ('vintf/system_ext.xml', 'early/vintf/system_ext/etc/vintf/manifest.xml', '/system_ext/etc/vintf/manifest.xml', 'u:object_r:system_file:s0'),
     ('vintf/clearkey.xml', 'early/vintf/vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml', '/vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml', 'u:object_r:vendor_configs_file:s0'),
 ]
 PLAYER = os.path.join(HERE, 'stock', 'liboplusmediaplayerservice.so')  # 手机原文件，只用来核对，不进包
-PLAYER_SHA = 'a5ecaec1d3215f08ed62989806ba81c3562b504f6b359fb8d82ee31a0f67ac1c'
+PLAYER_SHA = 'af107857a71ddff429eb8c623f030775e2230a9730539dd471e5b86c8916b4cc'
 PLAYER_FIX = [  # 位置、原指令、跳到哪里：把“相等才跳”改成“一定跳”
-    (0x1b454, '00030034', 0x1b4b4),  # 创建解码器前的判断
-    (0x1bdfc, 'e0040034', 0x1be98),  # 通知应用“不支持 AC3”前的判断
+    (0x1b698, '00030034', 0x1b6f8),  # 创建解码器前的判断（OplusNuPlayer::instantiateDecoder）
+    (0x1c080, 'e0040034', 0x1c11c),  # 通知应用“不支持 AC3”前的判断（OplusNuPlayer::onSourceNotify）
 ]
 # 系统播放器 /system/lib64/libmediaplayerservice.so：每个系统版本一份手机原文件（只用来核对，不进包）、一张指令表。
-# 补丁代码只有一份（nuplayer.S）：各版都放在代码段末尾空白处，那里到 property_get_int32 的距离各版相同，
-# 编出来的字节也就相同。nuplayer_rows 逐版核对：空白处全 0、bl 正好落在该版的 property_get_int32、
+# 补丁代码按版本各一份（nuplayer*.S）：都放在代码段末尾空白处，bl 必须正好落在该版的 property_get_int32；
+# 调用处标志读取的基址寄存器可能不同（Android 17 是 x27，Android 16 是 x28），所以各版单独编译。
+# nuplayer_rows 逐版核对：空白处全 0、bl 正好落在该版的 property_get_int32、
 # 调用处在 NuPlayer::instantiateDecoder 里且正是下面这条指令。
-NUPLAYER_CODE = os.path.join(HERE, 'patch', 'out', 'nuplayer.bin')   # 由 patch/build_hook.sh 编译
-NUPLAYER_CODE_SHA = '6e8221188b8ad4213540aa121120a9f838e6bf9c708d6333fffd22a6b17a5533'
-NUPLAYER = [  # 系统版本、stock/ 里的文件、校验值、代码段位置、补丁放哪（第一版与 nuplayer.ld 一致）、调用处
-    ('17.0.1.202', 'libmediaplayerservice.so', 'd451f3702175cbc4ca218b00e54042cedbacaf7860437900fbc2ca7659d3bcc0', 0x7b000, 0x17e580, 0xd62d8),
-    ('17.0.2.300', 'libmediaplayerservice-17.0.2.300.so', '2a011098a45b08ef2a9781275e736b436b6535d2d125fc7c64db5da7ee5a0b98', 0x7c000, 0x17f760, 0xd74b0),
+NUPLAYER = [  # 系统版本、stock/ 里的文件、校验值、代码段位置、补丁放哪、调用处、补丁代码、补丁代码校验值、原指令
+    ('16.0.10.501', 'libmediaplayerservice.so', 'fa70374026583daed0fda563a2682d1dd943067843d4593def57a44cd9d3d578',
+     0x7b000, 0x1819a0, 0xd68cc, os.path.join(HERE, 'patch', 'out', 'nuplayer16.bin'),
+     'b2ca4637aa7952899f6116027d1c961065f115771645814fcaa8523b3747debe', '88074939'),  # ldrb w8, [x28, #0x241]
 ]
-NUPLAYER_OLD = '68074939'   # ldrb w8, [x27, #0x241]：读“空间音频已打开”，改成调用上面那段
 NUPLAYER_FUNC = '_ZN7android8NuPlayer18instantiateDecoderEbPNS_2spINS0_11DecoderBaseEEEb'
 HOOK = os.path.join(HERE, 'patch', 'out', 'hook.bin')  # 这两个由 patch/build_hook.sh 编译
 HOOK_DMS = os.path.join(HERE, 'patch', 'out', 'hook_dms.bin')
@@ -253,11 +251,11 @@ def plt_of(lib, name):
     assert len(hits) == 1, name
     return hits[0]
 
-def nuplayer_rows(ver, f, want, text, put_at, call_at):
+def nuplayer_rows(ver, f, want, text, put_at, call_at, code_file, code_sha, old_hex):
     lib = open(os.path.join(HERE, 'stock', f), 'rb').read()
     assert sha(lib) == want, f'系统播放器原文件不对（{ver}）'
-    code = open(NUPLAYER_CODE, 'rb').read()
-    assert sha(code) == NUPLAYER_CODE_SHA and len(code) % 4 == 0, '补丁代码和审过的版本不同'
+    code = open(code_file, 'rb').read()
+    assert sha(code) == code_sha and len(code) % 4 == 0, '补丁代码和审过的版本不同'
     rx = [p for p in patch_libs.phdrs(lib) if p['type'] == 1 and p['flags'] & 1][0]
     nxt = min(p['va'] for p in patch_libs.phdrs(lib) if p['type'] == 1 and p['va'] > rx['va'])
     assert rx['off'] == rx['va'] == text and rx['va'] + rx['fsz'] <= put_at and put_at + len(code) <= nxt, ver
@@ -269,7 +267,7 @@ def nuplayer_rows(ver, f, want, text, put_at, call_at):
     assert len(func) == 1 and func[0][0] <= call_at < func[0][0] + func[0][1], ver
     rows = [(put_at + i, bytes(4), code[i:i + 4]) for i in range(0, len(code), 4)]
     # 最后才改调用的地方，没写完也不会用到
-    rows.append((call_at, bytes.fromhex(NUPLAYER_OLD), (0x94000000 | (put_at - call_at) // 4).to_bytes(4, 'little')))
+    rows.append((call_at, bytes.fromhex(old_hex), (0x94000000 | (put_at - call_at) // 4).to_bytes(4, 'little')))
     for at, old, new in rows:
         assert lib[at:at + 4] == old, (ver, hex(at))
     return ''.join('%x\t%s\t%s\t%s\n' % (a, o.hex(), n.hex(), ''.join('\\%03o' % b for b in n)) for a, o, n in rows if n != o).encode()
@@ -412,10 +410,10 @@ def main():
     out['stock.conf'] += f'EFFECTS_OLD="{" ".join(EFFECTS_OLD)}"\n'.encode()
     out['stock.conf'] += f'PLAYER_STOCK={PLAYER_SHA}\n'.encode()
     # 认得的系统播放器版本：校验值:代码段位置:系统版本（指令表 nuplayer-<系统版本>.tsv）
-    out['stock.conf'] += ('NUPLAYER_STOCK="%s"\n' % ' '.join(f'{h}:{t:08x}:{v}' for v, _, h, t, _, _ in NUPLAYER)).encode()
+    out['stock.conf'] += ('NUPLAYER_STOCK="%s"\n' % ' '.join(f'{r[2]}:{r[3]:08x}:{r[0]}' for r in NUPLAYER)).encode()
     out['player.tsv'] = player_rows()
-    for v, *rest in NUPLAYER:
-        out[f'nuplayer-{v}.tsv'] = nuplayer_rows(v, *rest)
+    for row in NUPLAYER:
+        out[f'nuplayer-{row[0]}.tsv'] = nuplayer_rows(*row)
     prop = dict(l.split('=', 1) for l in out['module.prop'].decode().splitlines())
     os.makedirs(DIST, exist_ok=True)
     dst = os.path.join(DIST, f"{prop['id']}-{prop['version']}.zip")

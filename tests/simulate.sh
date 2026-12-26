@@ -185,8 +185,7 @@ TPL="$W/tpl"
 mkdir -p "$TPL"
 unzip -qo "$ZIP" -d "$TPL"
 rm -rf "$TPL/system"
-MAN1=system_ext/etc/vintf/manifest.xml
-MAN2=vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml
+MAN=vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml
 h() { sha256sum < "$1" | cut -d' ' -f1; }
 no=0
 new() { # 一台刚装好模块的手机
@@ -210,9 +209,8 @@ new() { # 一台刚装好模块的手机
     awk -F'\t' -v OFS='\t' -v r="$ROOT" '{$2=r $2} 1' "$f" > "$f.n"
     mv "$f.n" "$f"
   done
-  echo stock1 > "$ROOT/$MAN1"
-  echo stock2 > "$ROOT/$MAN2"
-  awk -F'\t' -v OFS='\t' -v a="$(h "$ROOT/$MAN1")" -v b="$(h "$ROOT/$MAN2")" 'NR==1{$3=a} NR==2{$3=b} 1' "$D/early/vintf.tsv" > "$D/v"
+  echo stock1 > "$ROOT/$MAN"
+  awk -F'\t' -v OFS='\t' -v a="$(h "$ROOT/$MAN")" 'NR==1{$3=a} 1' "$D/early/vintf.tsv" > "$D/v"
   mv "$D/v" "$D/early/vintf.tsv"
   cp -R "$D/early/." "$P/"
   cp "$D/files.tsv" "$P/"
@@ -223,8 +221,8 @@ new() { # 一台刚装好模块的手机
     mkdir -p "$D/$(dirname "$s")"
     truncate -s "$n" "$D/$s"
   done < "$D/files.tsv"
-  printf 'WANT_MODEL=PJZ110\nWANT_SDK=37\nWANT_FINGERPRINT=fp1\n' > "$P/build.conf"
-  printf 'ro.bootmode=reboot\nro.product.model=PJZ110\nro.build.version.sdk=37\nro.build.fingerprint=fp1\n' > "$ROOT/props"
+  printf 'WANT_MODEL=PJZ110\nWANT_SDK=36\nWANT_FINGERPRINT=fp1\n' > "$P/build.conf"
+  printf 'ro.bootmode=reboot\nro.product.model=PJZ110\nro.build.version.sdk=36\nro.build.fingerprint=fp1\n' > "$ROOT/props"
   echo versionCode=875 > "$NM/module.prop"   # 最低支持的版本
   cp "$W/nm" "$NM/bin/nm"
   echo "$NM" > "$ROOT/metamodule"
@@ -235,7 +233,7 @@ start_boot() { # 重启后，内存里的替换和 NoMount 规则都会消失
   echo "boot$no" > "$ROOT/proc/sys/kernel/random/boot_id"
   echo 1.0 > "$ROOT/proc/uptime"
   rm -rf "$ROOT/dev/.mio_dolby" "$ROOT/bindcount" "$ROOT/reboots" "$ROOT/vendor/lib64" "$ROOT/system_ext/lib64" "$ROOT/vendor/bin" "$ROOT/system_ext/bin"
-  for m in "$ROOT/$MAN1" "$ROOT/$MAN2"; do
+  for m in "$ROOT/$MAN"; do
     for x in stock nmorig; do [ ! -f "$m.$x" ] || { cat "$m.$x" > "$m"; rm -f "$m.$x"; }; done
   done
   : > "$ROOT/proc/1/mountinfo"
@@ -246,8 +244,8 @@ pfd() { bash "$D/post-fs-data.sh"; }
 gate() { bash "$P/gate.sh"; }
 bound() { [ "$(cat "$P/bound" 2>/dev/null)" = "$(cat "$ROOT/proc/sys/kernel/random/boot_id")" ]; }
 mounts() { wc -l < "$ROOT/proc/1/mountinfo"; }
-ours() { for i in 1 2; do [ "$(h "$(sed -n ${i}p "$P/vintf.tsv" | cut -f2)")" = "$(sed -n ${i}p "$P/vintf.tsv" | cut -f4)" ] || return 1; done; }
-stock() { [ "$(cat "$ROOT/$MAN1")" = stock1 ] && [ "$(cat "$ROOT/$MAN2")" = stock2 ]; }
+ours() { [ "$(h "$(sed -n 1p "$P/vintf.tsv" | cut -f2)")" = "$(sed -n 1p "$P/vintf.tsv" | cut -f4)" ]; }
+stock() { [ "$(cat "$ROOT/$MAN")" = stock1 ]; }
 ok() {
   if eval "$2"; then
     pass=$((pass+1)); echo "通过  $1"
@@ -271,9 +269,9 @@ good_service() {
 
 new; start_boot; early; pfd; gate
 ok '正常开机：清单已替换' 'bound && ! stock'
-ok '正常开机：禁止元模块自动加载，静态文件只提交一次' '[ -e "$D/skip_mount" ] && [ "$(grep -Fxc "add 16  [UID: 0-9999]" "$ROOT/calls")" = 1 ] && [ "$(grep -Fc "[UID: 0-9999]" "$ROOT/rules")" = 10 ] && [ "$(wc -l < "$ROOT/rules")" = 10 ]'
+ok '正常开机：禁止元模块自动加载，静态文件只提交一次' '[ -e "$D/skip_mount" ] && [ "$(grep -Fxc "add 16  [UID: 0-9999]" "$ROOT/calls")" = 1 ] && [ "$(grep -Fc "[UID: 0-9999]" "$ROOT/rules")" = 9 ] && [ "$(wc -l < "$ROOT/rules")" = 9 ]'
 ok '正常开机：启动前检查通过' 'grep -q GATE_OK "$P/gate.log" && [ ! -e "$ROOT/reboots" ]'
-ok '清单换接：内容是替换版，没有残留挂载' 'ours && [ "$(mounts)" = 0 ] && [ "$(grep -c "^SWAPPED" "$P/gate.log")" = 2 ]'
+ok '清单换接：内容是替换版，没有残留挂载' 'ours && [ "$(mounts)" = 0 ] && [ "$(grep -c "^SWAPPED" "$P/gate.log")" = 1 ]'
 ok '清单换接：先卸挂载再加规则' '[ ! -e "$ROOT/orphans" ]'
 ok '正常开机：内存目录已清理' '[ ! -e "$ROOT/dev/.mio_dolby" ]'
 good_service; bash "$D/service.sh"
@@ -416,12 +414,12 @@ new; sed -i 's/PJZ110/PHB110/' "$ROOT/props"; start_boot; early
 ok '机型不符：不生效' 'stock && ! bound'
 new; sed -i 's/ro.bootmode=.*/ro.bootmode=charger/' "$ROOT/props"; start_boot; early
 ok '关机充电：不生效、不计数' 'stock && [ ! -e "$P/boot_try" ]'
-new; echo changed > "$ROOT/$MAN2"; start_boot; early
-ok '系统清单变了：不替换' '! bound && [ "$(cat "$ROOT/$MAN1")" = stock1 ]'
+new; echo changed > "$ROOT/$MAN"; start_boot; early
+ok '系统清单变了：不替换' '! bound && [ "$(cat "$ROOT/$MAN")" = changed ]'
 new; echo x >> "$P/vintf/clearkey.xml"; start_boot; early
 ok '模块清单损坏：不替换' 'stock && ! bound'
-new; echo 2 > "$ROOT/fail_bind"; start_boot; early
-ok '第二个清单替换失败：全部撤回' 'stock && ! bound && [ ! -e "$P/boot_try" ]'
+new; echo 1 > "$ROOT/fail_bind"; start_boot; early
+ok '清单替换失败：全部撤回' 'stock && ! bound && [ ! -e "$P/boot_try" ]'
 new; touch "$ROOT/fail_chcon"; start_boot; early
 ok '标签设置失败：不替换' 'stock && ! bound'
 new; rm -f "$P/build.conf"; start_boot; early
@@ -472,7 +470,7 @@ svc; sed -i '/svc_debug_pid.audioserver/d' "$ROOT/props"; bash "$D/service.sh"
 ok '音频服务不在：下次停用' '[ -e "$P/blocked" ]'
 new; start_boot; echo sys.boot_completed=1 >> "$ROOT/props"; echo 测试 > "$P/skip"; bash "$D/service.sh"
 ok '未生效时：只更新说明，不动应用' 'grep -qF "未生效：测试" "$D/module.prop" && [ ! -e "$ROOT/pmlog" ] && [ ! -e "$ROOT/installs" ]'
-svc; echo stock1 > "$ROOT/$MAN1"; bash "$D/service.sh"
+svc; echo stock1 > "$ROOT/$MAN"; bash "$D/service.sh"
 ok '清单中途变回原样：下次停用' 'grep -q 没有保持替换 "$P/blocked"'
 ok '不稳定时：不装 App、不动音效中心' '[ ! -e "$ROOT/installs" ] && [ ! -e "$ROOT/pmlog" ]'
 
@@ -509,7 +507,7 @@ for s in hwservicemanager mio-dolby-hidl mio-dolby-dms vendor.audio-hal-aidl aud
 snap() { ui state > "$ROOT/../st"; }
 it() { grep -q "^$(printf 'item\t%s\t%s\t%s\t%s' "$@")" "$W/st"; }
 snap
-ok 'WebUI：正常时各项都对' 'it run good NoMount 正常 && it run good 系统服务 "6 个都在运行" && it run good 模块文件 "8 个都已加载" && it run good 系统清单 "2 份都已替换" && it feature good AC4 "耳机空间音频开着时输出 7.1.4" && it feature good 音频信息 && ! grep -q "^blocked" "$W/st"'
+ok 'WebUI：正常时各项都对' 'it run good NoMount 正常 && it run good 系统服务 "6 个都在运行" && it run good 模块文件 "8 个都已加载" && it run good 系统清单 "1 份都已替换" && it feature good AC4 "耳机空间音频开着时输出 7.1.4" && it feature good 音频信息 && ! grep -q "^blocked" "$W/st"'
 f=$(sed -n 3p "$D/files.tsv" | cut -f2); echo changed > "$f"; rm -f "$(sed -n 5p "$D/files.tsv" | cut -f2)"; sed -i 's/^init.svc.audioserver=.*/init.svc.audioserver=restarting/' "$ROOT/props"; snap
 ok 'WebUI：文件没加载、服务没运行会指出来' 'it run bad 模块文件 "已加载 6 个，没加载 2 个：$f" && it run bad 系统服务 "audioserver：restarting"'
 echo 测试原因 > "$P/blocked"; : > "$P/rebooted"; start_boot; early; snap
@@ -542,16 +540,16 @@ ok 'WebUI：打进了包，执行按钮去掉了' '[ -s "$TPL/webroot/index.html
 
 # 清单换接
 new; start_boot; early; pfd; touch "$ROOT/fail_nm"; gate
-ok '规则加不上：改回挂载，照常可用' 'ours && [ "$(mounts)" = 2 ] && grep -q GATE_OK "$P/gate.log" && [ ! -e "$P/blocked" ]'
+ok '规则加不上：改回挂载，照常可用' 'ours && [ "$(mounts)" = 1 ] && grep -q GATE_OK "$P/gate.log" && [ ! -e "$P/blocked" ]'
 good_service; bash "$D/service.sh"
 ok '规则加不上：稳定检查也能通过' 'grep -q STABLE "$D/.runtime/service.log"'
 new; start_boot; early; pfd; touch "$ROOT/nm_wrong"; gate
-ok '规则内容不对：撤掉规则，改回挂载' 'ours && [ "$(mounts)" = 2 ] && [ ! -e "$P/blocked" ]'
+ok '规则内容不对：撤掉规则，改回挂载' 'ours && [ "$(mounts)" = 1 ] && [ ! -e "$P/blocked" ]'
 new; start_boot; early; pfd; touch "$ROOT/fail_umount"; gate
-ok '挂载卸不掉：保留挂载，不加规则' 'ours && [ "$(mounts)" = 2 ] && [ ! -e "$ROOT/orphans" ] && grep -q GATE_OK "$P/gate.log"'
+ok '挂载卸不掉：保留挂载，不加规则' 'ours && [ "$(mounts)" = 1 ] && [ ! -e "$ROOT/orphans" ] && grep -q GATE_OK "$P/gate.log"'
 new; start_boot; early; pfd; echo x >> "$D/early/vintf/clearkey.xml"; gate
 ok '备用清单损坏：只保留那一个挂载' 'ours && [ "$(mounts)" = 1 ] && grep -q GATE_OK "$P/gate.log"'
-new; start_boot; early; pfd; touch "$ROOT/fail_nm"; echo 3 > "$ROOT/fail_bind"; gate
+new; start_boot; early; pfd; touch "$ROOT/fail_nm"; echo 2 > "$ROOT/fail_bind"; gate
 ok '规则和挂载都失败：停用并重启一次' 'grep -q 换接失败 "$P/blocked" && [ "$(wc -l < "$ROOT/reboots")" = 1 ]'
 start_boot; early; pfd; gate
 ok '规则和挂载都失败：重启后是原系统' 'stock && ! bound && [ ! -e "$ROOT/reboots" ]'
@@ -628,13 +626,8 @@ ok '卸载：你自己装的 App 不动，也不碰音效中心' '[ -e "$ROOT/ap
 PL=system_ext/lib64/liboplusmediaplayerservice.so
 NU=system/lib64/libmediaplayerservice.so
 WITH_NU=
-NUV=17.0.1.202   # 模拟的系统版本：17.0.1.202 或 17.0.2.300
-nuv() { # 这个版本的代码段位置、调用处、补丁放哪、改好的调用指令
-  case $NUV in
-    17.0.1.202) NT=0007b000 NC=d62d8 NA=17e580 NB=aaa00294 ;;
-    17.0.2.300) NT=0007c000 NC=d74b0 NA=17f760 NB=aca00294 ;;
-  esac
-}
+NUV=16.0.10.501   # 模拟的系统版本（本机 / ColorOS 16 / Android 16）
+nuv() { NT=0007b000 NC=d68cc NA=1819a0 NB=35ac0294; }
 nhex() { dd if="$ROOT/proc/77/mem" bs=1 skip=$((0x4100000 + 0x$1)) count=${2:-4} 2>/dev/null | od -An -v -tx1 | tr -d ' \n'; }
 nput() { printf "$2" | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x4100000 + 0x$1)) conv=notrunc 2>/dev/null; }
 hex() { dd if="$ROOT/proc/77/mem" bs=1 skip=$((0x4000000 + 0x$1)) count=4 2>/dev/null | od -An -tx1 | tr -d ' \n'; }
@@ -643,15 +636,15 @@ fresh_player() { # 系统播放器刚启动：内存里是原来的指令
   echo lib > "$ROOT/$PL"
   sed -i "s/^PLAYER_STOCK=.*/PLAYER_STOCK=$(h "$ROOT/$PL")/" "$D/stock.conf"
   rm -f "$ROOT/proc/77/mem"; truncate -s $((0x4030000)) "$ROOT/proc/77/mem"
-  printf '\000\003\000\064' | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x401b454)) conv=notrunc 2>/dev/null
-  printf '\340\004\000\064' | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x401bdfc)) conv=notrunc 2>/dev/null
+  printf '\000\003\000\064' | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x401b698)) conv=notrunc 2>/dev/null
+  printf '\340\004\000\064' | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x401c080)) conv=notrunc 2>/dev/null
   { echo "04000000-0400e000 r--p 00000000 fe:14 1 $ROOT/$PL"; echo "0400e000-04021000 r-xp 0000e000 fe:14 1 $ROOT/$PL"; } > "$ROOT/proc/77/maps"
   if [ -n "$WITH_NU" ]; then
     nuv; mkdir -p "$ROOT/system/lib64"; echo "nu $NUV" > "$ROOT/$NU"
     # 只把这个版本登记的校验值换成假库的，其他版本照旧
     sed -i "/^NUPLAYER_STOCK=/s/[0-9a-f]\{64\}:$NT:$NUV/$(h "$ROOT/$NU"):$NT:$NUV/" "$D/stock.conf"
     truncate -s $((0x4300000)) "$ROOT/proc/77/mem"
-    nput $NC '\150\007\111\071'
+    nput $NC '\210\007\111\071'
     printf '%08x-%08x r--p 00000000 fe:14 2 %s\n%08x-%08x r-xp %s fe:14 2 %s\n' $((0x4100000)) $((0x4100000 + 0x$NT)) "$ROOT/$NU" \
       $((0x4100000 + 0x$NT)) $((0x4100000 + 0x$NT + 0x104000)) $NT "$ROOT/$NU" >> "$ROOT/proc/77/maps"
   fi
@@ -660,9 +653,9 @@ fresh_player() { # 系统播放器刚启动：内存里是原来的指令
 play() { echo "$1.0" > "$ROOT/proc/uptime"; bash "$D/player.sh"; }
 pl() { new; start_boot; early; pfd; gate; fresh_player; }
 plog() { grep -q "$1" "$D/.runtime/player.log"; }
-fixed() { [ "$(hex 1b454)" = 18000014 ] && [ "$(hex 1bdfc)" = 27000014 ]; }
-untouched() { [ "$(hex 1b454)" = 00030034 ] && [ "$(hex 1bdfc)" = e0040034 ]; }
-ok 'AC3：两处指令表正确' '[ "$(cut -f1-3 "$TPL/player.tsv" | tr "\t\n" "  ")" = "1b454 00030034 18000014 1bdfc e0040034 27000014 " ]'
+fixed() { [ "$(hex 1b698)" = 18000014 ] && [ "$(hex 1c080)" = 27000014 ]; }
+untouched() { [ "$(hex 1b698)" = 00030034 ] && [ "$(hex 1c080)" = e0040034 ]; }
+ok 'AC3：两处指令表正确' '[ "$(cut -f1-3 "$TPL/player.tsv" | tr "\t\n" "  ")" = "1b698 00030034 18000014 1c080 e0040034 27000014 " ]'
 ok 'AC3：系统播放器启动时会自动运行' 'grep -qx "on property:init.svc.media=running" "$TPL/initrc/dolby.rc" && [ "$(tail -n 1 "$TPL/initrc/dolby.rc")" = "    start mio-dolby-player" ]'
 pl; before=$(h "$ROOT/$PL"); play 20
 ok 'AC3：两处都改好，文件没动' 'fixed && plog "OK 已修改 2 处" && [ "$(h "$ROOT/$PL")" = "$before" ]'
@@ -683,8 +676,8 @@ pl; sed -i 's/^FIX_AC3=.*/FIX_AC3=0/' "$D/config.conf"; play 20
 ok 'AC3：设为不修就不改' 'untouched'
 pl; echo other > "$ROOT/$PL"; play 20
 ok 'AC3：系统播放器版本不同就不改' 'untouched && plog 版本不同'
-pl; printf '\001' | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x401bdfc)) conv=notrunc 2>/dev/null; play 20
-ok 'AC3：有一处对不上就都不改' '[ "$(hex 1b454)" = 00030034 ] && plog 和预期不同'
+pl; printf '\001' | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x401c080)) conv=notrunc 2>/dev/null; play 20
+ok 'AC3：有一处对不上就都不改' '[ "$(hex 1b698)" = 00030034 ] && plog 和预期不同'
 pl; : > "$ROOT/proc/77/maps"; play 20
 ok 'AC3：库没加载就放弃' 'untouched && plog 没有加载'
 pl; sed -i '/svc_debug_pid.media=/d' "$ROOT/props"; play 20
@@ -702,20 +695,18 @@ ok 'AC3：不影响稳定检查' 'grep -q STABLE "$D/.runtime/service.log"'
 
 # 系统播放器 12 声道
 WITH_NU=1
-NUCODE=$(od -An -v -tx1 "$HERE/patch/out/nuplayer.bin" | tr -d ' \n')
+NUCODE=$(od -An -v -tx1 "$HERE/patch/out/nuplayer16.bin" | tr -d ' \n')
 nfixed() { [ "$(nhex $NC)" = $NB ] && [ "$(nhex $NA 72)" = "$NUCODE" ]; }
-nclean() { [ "$(nhex $NC)" = 68074939 ]; }
+nclean() { [ "$(nhex $NC)" = 88074939 ]; }
 ntab() { # 系统版本 补丁放哪的前缀 调用处 改好的调用指令
   t="$TPL/nuplayer-$1.tsv"
-  [ "$(tail -n 1 "$t" | cut -f1-3 | tr "\t" " ")" = "$3 68074939 $4" ] && [ "$(wc -l < "$t")" = 18 ] && ! head -n 17 "$t" | cut -f1 | grep -qv "^$2"
+  [ "$(tail -n 1 "$t" | cut -f1-3 | tr "\t" " ")" = "$3 88074939 $4" ] && [ "$(wc -l < "$t")" = 18 ] && ! head -n 17 "$t" | cut -f1 | grep -qv "^$2"
 }
-ok '空间音频：指令表里最后才改调用的地方（17.0.1.202）' 'ntab 17.0.1.202 17e5 d62d8 aaa00294'
-ok '空间音频：指令表里最后才改调用的地方（17.0.2.300）' 'ntab 17.0.2.300 17f7 d74b0 aca00294'
-ok '空间音频：两版补丁代码相同，只是位置不同' '[ "$(head -n 17 "$TPL/nuplayer-17.0.1.202.tsv" | cut -f2-)" = "$(head -n 17 "$TPL/nuplayer-17.0.2.300.tsv" | cut -f2-)" ]'
-ok '空间音频：两个版本都登记了' '[ "$(sed -n "s/^NUPLAYER_STOCK=\"\(.*\)\"$/\1/p" "$TPL/stock.conf" | tr " " "\n" | cut -d: -f2- | tr "\n" " ")" = "0007b000:17.0.1.202 0007c000:17.0.2.300 " ] && [ ! -e "$TPL/nuplayer.tsv" ]'
+ok '空间音频：指令表里最后才改调用的地方（16.0.10.501）' 'ntab 16.0.10.501 1819 d68cc 35ac0294'
+ok '空间音频：版本已登记' '[ "$(sed -n "s/^NUPLAYER_STOCK=\"\(.*\)\"$/\1/p" "$TPL/stock.conf" | tr " " "\n" | cut -d: -f2- | tr "\n" " ")" = "0007b000:16.0.10.501 " ] && [ ! -e "$TPL/nuplayer.tsv" ]'
 pl; play 20
-ok '空间音频：两个库都改好' 'fixed && nfixed && plog "空间音频：OK 已修改 18 处" && plog "s OK 已修改 2 处"'
-ok '空间音频：其他位置没动' '[ "$(tr -d "\000" < "$ROOT/proc/77/mem" | wc -c)" = $((4 + 4 + $(tr -d "\000" < "$HERE/patch/out/nuplayer.bin" | wc -c))) ]'
+ok '空间音频：两个补丁都改好' 'fixed && nfixed && plog "空间音频：OK 已修改 18 处" && plog "s OK 已修改 2 处"'
+ok '空间音频：其他位置没动' '[ "$(tr -d "\000" < "$ROOT/proc/77/mem" | wc -c)" = $((4 + 4 + $(tr -d "\000" < "$HERE/patch/out/nuplayer16.bin" | wc -c))) ]'
 play 300
 ok '空间音频：重复运行不出错' 'nfixed && [ "$(grep -c "空间音频：OK" "$D/.runtime/player.log")" = 2 ] && [ ! -e "$D/.runtime/player.off" ]'
 pl; sed -i 's/^FIX_SPAT=.*/FIX_SPAT=0/' "$D/config.conf"; play 20
@@ -726,20 +717,10 @@ pl; sed -i 's/^FIX_AC3=.*/FIX_AC3=0/; s/^FIX_SPAT=.*/FIX_SPAT=0/' "$D/config.con
 ok '空间音频：两个都关就什么都不改' 'untouched && nclean'
 pl; echo other > "$ROOT/$NU"; play 20
 ok '空间音频：播放器版本不同只跳过这一项' 'fixed && nclean && plog "空间音频：SKIP 系统播放器和适配的版本不同"'
-pl; nput 17e590 '\001'; play 20
-ok '空间音频：空白处不空就不改' 'fixed && nclean && [ "$(nhex 17e580)" = 00000000 ] && plog "空间音频：SKIP 内容和预期不同：17e590"'
-pl; nput d62d8 '\001'; play 20
-ok '空间音频：调用处对不上就不改' 'fixed && [ "$(nhex 17e580)" = 00000000 ] && plog "空间音频：SKIP 内容和预期不同：d62d8"'
-# 系统更新到 17.0.2.300：库挪了位置，用那一版的指令表
-NUV=17.0.2.300
-pl; play 20
-ok '17.0.2.300：两个库都改好' 'fixed && nfixed && plog "空间音频：OK 已修改 18 处"'
-ok '17.0.2.300：旧版的位置一个字节都没动' '[ "$(nhex d62d8)" = 00000000 ] && [ "$(nhex 17e580 72 | tr -d 0)" = "" ] && [ "$(tr -d "\000" < "$ROOT/proc/77/mem" | wc -c)" = $((4 + 4 + $(tr -d "\000" < "$HERE/patch/out/nuplayer.bin" | wc -c))) ]'
-pl; nput 17f770 '\001'; play 20
-ok '17.0.2.300：空白处不空就不改' 'fixed && nclean && [ "$(nhex 17f760)" = 00000000 ] && plog "空间音频：SKIP 内容和预期不同：17f770"'
-pl; echo other > "$ROOT/$NU"; play 20
-ok '17.0.2.300：库再变就只跳过这一项' 'fixed && nclean && plog "空间音频：SKIP 系统播放器和适配的版本不同"'
-NUV=17.0.1.202; nuv
+pl; nput 1819b0 '\001'; play 20
+ok '空间音频：空白处不空就不改' 'fixed && nclean && [ "$(nhex 1819a0)" = 00000000 ] && plog "空间音频：SKIP 内容和预期不同：1819b0"'
+pl; nput d68cc '\001'; play 20
+ok '空间音频：调用处对不上就不改' 'fixed && [ "$(nhex 1819a0)" = 00000000 ] && plog "空间音频：SKIP 内容和预期不同：d68cc"'
 pl; echo other > "$ROOT/$PL"; play 20
 ok '空间音频：AC3 那项跳过不影响这项' 'untouched && nfixed'
 pl; for t in 20 30 40 50; do fresh_player; play $t; done
@@ -875,7 +856,7 @@ cr; good_service; sed -i 's/^init.svc.mio-dolby-codec=.*/init.svc.mio-dolby-code
 ok '存档：稳定检查没过也记' 'grep -q "开机检查没通过：杜比解码服务没有运行" "$L/errors.log" && grep -qx "ctl.start mio-dolby-crash" "$ROOT/setprops"'
 new; start_boot; L="$ROOT/data/adb/dolby_pjz110_fix/logs"; echo sys.boot_completed=1 >> "$ROOT/props"; echo 测试 > "$P/skip"; bash "$D/service.sh"
 ok '存档：没生效的原因也记' 'grep -q "本次开机没有生效：测试" "$L/errors.log"'
-pl; L="$ROOT/data/adb/dolby_pjz110_fix/logs"; printf '\001' | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x401bdfc)) conv=notrunc 2>/dev/null; play 20
+pl; L="$ROOT/data/adb/dolby_pjz110_fix/logs"; printf '\001' | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x401c080)) conv=notrunc 2>/dev/null; play 20
 ok '存档：AC3 没改成也记' 'grep -q "系统播放器 AC3：SKIP 内容和预期不同" "$L/errors.log"'
 WITH_NU=1; pl; WITH_NU=; L="$ROOT/data/adb/dolby_pjz110_fix/logs"; play 20
 ok '存档：AC3 正常时不记' '[ ! -e "$L" ]'
@@ -978,7 +959,7 @@ ok '从旧版更新：读到旧版替换的音效配置也能刷入' '! grep -q 
 rm -rf "$N"; echo someone-else > "$FX"; flash
 ok '音效配置不认识（例如别的模块改过）：拒绝刷入' 'grep -q "ABORT 系统音效配置与适配版本不同" "$ROOT/flash.log"'
 cp "$ROOT/fx.keep" "$FX"
-rm -rf "$N"; echo changed > "$ROOT/$MAN1"; flash
+rm -rf "$N"; echo changed > "$ROOT/$MAN"; flash
 ok '系统清单不同：拒绝刷入' 'grep -q "ABORT 系统清单与适配版本不同" "$ROOT/flash.log"'
 rm -rf "$N"; mkdir -p "$ROOT/data/adb/modules/dolby_pjz110_nm"; flash; rm -rf "$ROOT/data/adb/modules/dolby_pjz110_nm"
 ok '还装着测试版：拒绝刷入' 'grep -q "ABORT 请先卸载之前的测试版" "$ROOT/flash.log"'
