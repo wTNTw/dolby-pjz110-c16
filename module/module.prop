@@ -1,6 +1,6 @@
 id=spk_eq_master
 name=一加13 全场景杜比 + 扬声器精校（ColorOS 16）
-version=v4.1-cos16.2
-versionCode=453
+version=v4.1-cos16.3
+versionCode=454
 author=600斤的立子
 description=一加13 (PJZ110 / 16.0.10.501 / Android 16) 一体化 NoMount 音频模块：内置完整杜比全景声/AC-4/游戏杜比/HRIR头部模型栈 + 原生1.5ms扬声器时域精校引擎 + LHDC 安全模式 / 蓝牙编码桥 / SaltPlayer 白名单 + 统一 WebUI 调音台（免装第三方杜比 App）。

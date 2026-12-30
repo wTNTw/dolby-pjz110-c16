@@ -3799,7 +3799,7 @@
       }
     }
     var modalSig = [
-      curType, curSrMask, curBitsMask, curS1, bt.qualityMode || '',
+      curType, curSrMask, curBitsMask, curS1, bt.qualityMode || '', bt.lhdcSafeMode || '',
       caps.map(function (c) { return c.type + ':' + c.srMask + ':' + c.bitsMask; }).join(',')
     ].join('|');
     if (!forceRebuild && state.lastBtModalSig === modalSig) return;
@@ -3821,7 +3821,7 @@
         btn.textContent = c.name;
         btn.addEventListener('click', function () {
           markSegActive(segCodec, btn);
-          applyBtCodec(String(c.type) + ' 0 0', '正在切换编码协议：' + c.name);
+          applyBtCodec(String(c.type) + ' 0 0', '编码协议已切至 ' + c.name);
         });
         segCodec.appendChild(btn);
       });
@@ -3909,11 +3909,13 @@
           { s1: 1002, label: '330k 稳定' }
         ]);
         if ($('btQualityHint')) {
-          $('btQualityHint').textContent = isLhdcV5
-            ? '已列出 LHDC V5 全档位（含 900k/1000k）；若当前系统拒绝直锁 900k/1000k，可选「自适应 ABR」自动爬升至 1000k'
+          var safeHint = isLhdc && (bt.lhdcSafeMode === 'v5' || bt.lhdcSafeMode === 'v3')
+            ? 'LHDC ' + bt.lhdcSafeMode.toUpperCase() + ' 安全模式已生效。' : '';
+          $('btQualityHint').textContent = safeHint + (isLhdcV5
+            ? '若无法锁定 900k/1000k，可选「自适应 ABR」，实际码率取决于耳机和信号。'
             : (isLhdc
               ? 'ABR 遇干扰会自动降档；锁 500k/900k 可防掉至 256k'
-              : 'ABR 会随信号自动调整；锁 990k/660k 可保稳定高码率');
+              : 'ABR 会随信号自动调整；锁 990k/660k 可保稳定高码率'));
         }
         qOpts.forEach(function (o) {
           var btn = document.createElement('button');
@@ -3933,15 +3935,59 @@
     }
   }
 
+  // The shell watchdog allows 13 s plus 1 s for termination. Leave room for
+  // staging and cleanup without increasing timeouts for unrelated commands.
+  var BT_CODEC_TIMEOUT_MS = 16000;
+
+  function btCodecError(res) {
+    var text = (res.stdout || '') + '\n' + (res.stderr || '');
+    var match = text.match(/(?:^|\n)\s*ERR_BTCODEC\s+(\S+)/);
+    var reason = match ? match[1] : '';
+    if (res.code === -99 || reason === 'apply_timeout' ||
+        (reason === 'bridge_failed' && /rc=(124|137|143)\b/.test(text))) {
+      return '等待蓝牙编码回执超时，请刷新确认当前设置';
+    }
+    switch (reason) {
+      case 'no_active_device': return '未连接蓝牙音频设备，请先连接耳机';
+      case 'active_device_changed': return '播放设备已切换，请在当前耳机上重试';
+      case 'no_bluetooth_manager':
+      case 'bind_a2dp_failed':
+      case 'bind_a2dp_timeout': return '蓝牙音频服务未就绪，请开启蓝牙并重连耳机';
+      case 'no_codec_status':
+      case 'no_selectable_capabilities': return '暂时读不到耳机编码能力，请重连后再试';
+      case 'codec_not_selectable': return '当前耳机或系统不支持所选编码';
+      case 'unsupported_mask': return '当前编码不支持所选采样率或位深';
+      case 'target_not_selectable': return '耳机或系统拒绝了这组参数，请降低规格或尝试自适应码率';
+      case 'busy': return '上一次蓝牙切换尚未完成，请稍候';
+      case 'usage':
+      case 'invalid_arguments':
+      case 'invalid_type':
+      case 'invalid_mask':
+      case 'invalid_quality': return '蓝牙参数无效，请刷新后重新选择';
+      case 'limit_override': return '无法临时调整码率限制，请尝试自适应码率';
+      case 'limit_cleanup': return '临时码率限制未能恢复，请检查模块日志并重启手机';
+      case 'save_preference': return '编码已切换，但未能保存耳机偏好';
+      case 'android_runtime': return '无法读取安卓运行环境，请检查模块权限';
+      case 'missing_bridge':
+      case 'stage_dir':
+      case 'stage_tmp':
+      case 'stage_bridge':
+      case 'lock': return '蓝牙桥接组件不可用，请检查模块安装和权限';
+      default:
+        if (res.code === -1) return '无法调用模块，请检查管理器的授权';
+        return '未能确认蓝牙编码，请刷新状态或重连耳机';
+    }
+  }
+
   async function applyBtCodec(argStr, toastMsg) {
     state.holdPollUntil = Date.now() + 2600;
     state.lastBtModalSig = '';
-    var res = await spkeq('btcodec ' + argStr);
-    var out = (res && typeof res === 'object') ? (res.stdout || res.stderr || '') : String(res || '');
-    if (out.indexOf('OK_BTCODEC') >= 0) {
+    var res = await spkeq('btcodec ' + argStr, BT_CODEC_TIMEOUT_MS);
+    state.lastBtModalSig = '';
+    if (res.code === 0 && /^OK_BTCODEC\b/m.test(res.stdout)) {
       showToast(toastMsg || '蓝牙编码已更新');
     } else {
-      showToast('切换失败：' + ((out || '耳机拒绝该配置').slice(0, 48)), 'err');
+      showToast(btCodecError(res), 'err');
     }
     setTimeout(function () { refresh(false); }, 650);
     setTimeout(function () { refresh(false); }, 1600);

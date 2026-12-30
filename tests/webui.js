@@ -87,6 +87,7 @@ function makeBundle(overrides) {
       btCodec: {
         deviceName: 'OPPO Enco Free4（丹拿版）',
         codec: 'LHDC V5',
+        lhdcSafeMode: 'v5',
         codecType: 19,
         sampleRate: 192000,
         sampleRateMask: 0x20,
@@ -153,6 +154,7 @@ function makeBundle(overrides) {
         exec: function (cmd, _opts, cbName) {
           window.__execLog.push(cmd);
           let out = 'OK done\n';
+          const reply = cmd.includes('btcodec ') && window.__btReply;
           if (cmd.indexOf('echo SPKEQ_OK') >= 0) out = 'SPKEQ_OK\n';
           else if (cmd.indexOf('[ -x "$p" ]') >= 0) out = '/data/adb/modules/spk_eq_master/bin/spkeq\n';
           else if (cmd.includes('pose-check')) out = 'started\nPOSE PASS -0.06 -7.76 7.55 -0.06\n';
@@ -168,11 +170,11 @@ function makeBundle(overrides) {
           else if (cmd.indexOf('set ') >= 0) out = 'OK set\n';
           setTimeout(() => {
             if (typeof cbName === 'string' && typeof window[cbName] === 'function') {
-              window[cbName](0, out, '');
+              window[cbName](reply ? reply.code : 0, reply ? reply.out : out, reply ? reply.err : '');
             } else if (typeof cbName === 'function') {
-              cbName(0, out, '');
+              cbName(reply ? reply.code : 0, reply ? reply.out : out, reply ? reply.err : '');
             }
-          }, 5);
+          }, reply ? reply.delay : 5);
         }
       };
     }, JSON.stringify(initialBundle));
@@ -223,6 +225,35 @@ function makeBundle(overrides) {
     await page.click('#btCodecPill');
     const btHidden = await page.locator('#btCodecModal').evaluate(el => el.classList.contains('hidden'));
     assert.strictEqual(btHidden, false, '#btCodecModal must open');
+    assert((await page.textContent('#btQualityHint')).includes('LHDC V5 安全模式已生效'));
+    // Drive the existing button and toast; verify a real delay beyond the old 6 s timeout.
+    async function codecReply(code, out, err, message, delay = 5) {
+      await page.evaluate(reply => {
+        window.__btReply = reply;
+        document.getElementById('toast').textContent = '';
+        document.getElementById('btnBtCodecBest').click();
+      }, {code, out, err, delay});
+      await page.waitForFunction(msg => document.getElementById('toast').textContent.includes(msg),
+        message, {timeout: delay + 2500});
+      assert.strictEqual(await page.locator('#toast').evaluate(el => el.classList.contains('err')), code !== 0);
+      assert(!(await page.textContent('#toast')).includes('ERR_BTCODEC'));
+    }
+    await codecReply(0, 'OK_BTCODEC type=19 srMask=32 bitsMask=2 s1=32776', '', '已拉满', 6500);
+    await codecReply(1, 'ERR_BTCODEC no_active_device', '', '未连接蓝牙音频设备');
+    await codecReply(1, 'unrelated log', 'ERR_BTCODEC target_not_selectable', '拒绝了这组参数');
+    await codecReply(1, 'ERR_BTCODEC unsupported_mask', '', '采样率或位深');
+    await codecReply(1, 'ERR_BTCODEC bridge_failed rc=124', '', '回执超时');
+    await codecReply(-99, '', 'timeout', '回执超时');
+    await codecReply(1, 'OK_BTCODEC', 'ERR_BTCODEC limit_cleanup', '未能恢复');
+    await codecReply(1, 'ERR_BTCODEC unknown_exception', '', '未能确认蓝牙编码');
+    await page.evaluate(() => {
+      delete window.__btReply;
+      window.__mockBundle.status.btCodec.lhdcSafeMode = null;
+      document.getElementById('btnRefresh').click();
+    });
+    await page.waitForFunction(() => !document.getElementById('btQualityHint').textContent.includes('安全模式'),
+      null, {timeout: 4000});
+    console.log('BT WebUI: delayed success, Chinese errors, late/invalid acknowledgements and LHDC state passed');
     const hasModalOpen = await page.evaluate(() => document.body.classList.contains('modal-open'));
     assert.strictEqual(hasModalOpen, true, 'body must have modal-open class');
     await page.evaluate(() => { window.__execLog = []; });

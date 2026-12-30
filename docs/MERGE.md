@@ -1,4 +1,4 @@
-# v4.1-cos16.2 三模块合并候选版
+# v4.1-cos16.3 三模块合并候选版
 
 只适配 PJZ110_16.0.10.501(CN01)，SDK 36，KernelSU initrc + NoMount 2.4+。分支 `merge/spkeq-cos16` 基于 `spk-eq/cos16@da632aa`，不合入 `main`。参考包 `spkeq-merge-reference-20261230.tar.gz` SHA-256 为 `f16d8a87397851f841d966f3cf35ff1abea0c640a045f5ae063fcb7cd6f968ed`，其 162 条校验记录均已核对。设备日志、预展开 init 路径、已安装模块目录和 OEM XML 不作为构建载荷。
 
@@ -17,6 +17,12 @@ salt_whitelist=1
 - 两项独立运行于 Dolby 早退判断之前。对应旧模块仍启用时让行，任一失败不阻断 Dolby。分别看模块 `.runtime/lhdc.log`、`.runtime/salt.log` 及 `.runtime/post-fs-data.log`。不开启额外常驻进程。64 条静态规则、双 VINTF、开机计数与原厂 AudioFlinger 保持不变。
 - 蓝牙：从参考包的 `SpkeqBtBridge.java` 适配、独立编译 `spkeq-btbridge.dex`。保留原 `spk-eq.dex`（其内部版本仍报 cos16.1，WebUI 顶栏显示模块版号）。命令 `bin/spkeq btcodec [--nosave] best` 或 `bin/spkeq btcodec [--nosave] TYPE SR_MASK BITS_MASK [S1]` 会改变实际编码。桥接采用 BluetoothA2dp，先核验可选能力，再轮询读回，匹配后才回报 `OK_BTCODEC`；失败返回 `ERR_BTCODEC`。最高规格、LHDC V5 900/1000k 及保留原码率时可能暂设 `persist.bluetooth.a2dp.limit_bitrate=false`，仅在属性不存在时操作，执行后清理临时值。预存的值不覆盖。限时、串行执行；异常断电或强杀不保证清理，实测须核查。
 - 保留设备快照的正常关机识别：80 秒观察时遇到系统关机导致进程退出，且无音频崩溃或 blocked 时，记为 INTERRUPTED，保留 boot_try 下次复查；不伪报 STABLE。
+
+## 蓝牙界面与状态（453 → 454）
+
+- 编码切换专用等待时间为 16 秒，包含桥接进程 13 秒超时及终止和清理余量。其他 WebUI 命令不变。仅收到成功退出及 `OK_BTCODEC` 后提示成功；超时表示未确认，并不一定是切换失败。中文错误使用原有提示框。
+- `bin/spkeq status` 的 `btCodec`、`get` 和 `get --lite` 的 `status.btCodec` 会核对本次启动的 `.runtime/lhdc.log` 与当前属性。仅当启动 ID 相符且所需属性仍为 true，才将 `lhdcSafeMode` 设为 `v3` 或 `v5`，否则为 null。`lhdcModActive` 同时兼容原有外部模块识别。底层 `status.json` 仍是原始服务数据，请通过 CLI 查看合并状态。
+- 在原码率说明位置显示已核实的安全模式；该模式不代表实际协商协议或当前码率。未增加控件或改变页面布局。
 
 ## 构建及验证
 

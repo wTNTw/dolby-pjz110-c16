@@ -9,7 +9,7 @@ M="$MODPATH"
 
 ui_print " "
 ui_print "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-ui_print "  一加13 全场景杜比 + 扬声器精校 · v4.1-cos16.2"
+ui_print "  一加13 全场景杜比 + 扬声器精校 · v4.1-cos16.3"
 ui_print "  作者：600斤的立子 · All-in-One NoMount"
 ui_print "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 ui_print " "
@@ -267,7 +267,7 @@ fi
 rm -f "$MODPATH/.runtime/player.off"
 
 ui_print " "
-ui_print "  ✦ v4.1-cos16.2 一体化安装完成！重启手机即可生效"
+ui_print "  ✦ v4.1-cos16.3 一体化安装完成！重启手机即可生效"
 ui_print "  ✦ 杜比全栈 + 20段GEQ + GameDAP + AC-4/HRIR/游戏全景声均已集成至 WebUI"
 ui_print "  ✦ 无需第三方杜比 App，开机失败一次自动安全回退原厂"
 ui_print " "

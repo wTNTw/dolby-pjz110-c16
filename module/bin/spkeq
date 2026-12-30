@@ -1130,7 +1130,13 @@ cmd_get() {
     [ -n "$pids_clean" ] && pids_clean="$pids_clean $p" || pids_clean="$p"
   done
 
-  (getprop 2>/dev/null || true) | awk \
+  render_status bundle
+}
+
+# Share the property snapshot across status, get and get --lite. Keep the original
+# DSP dex and its on-disk status.json intact, including external LHDC detection.
+render_status() {
+  (getprop 2>/dev/null || true) | awk -v output="$1" \
     -v running="$running" -v pids="$pids_clean" -v off="$off" -v alldev="$alldev" \
     -v moddir="$MODDIR" -v f_status="$STATUS" -v f_ec="$EC" -v f_conf="$CONF" \
     -v f_hp="$HP_CONF" -v f_mbc="$MBC" -v f_sidx="$SLOTS_IDX" -v d_slots="$SLOTS_DIR" \
@@ -1157,7 +1163,23 @@ cmd_get() {
       close(path)
       return "\"" out "\""
     }
-    /^\[debug\.mio\.dolby\./ || /^\[init\.svc\.mio-dolby-spat\]/ {
+    function safe_lhdc(    bootfile,logfile,boot,record,prefix) {
+      if (props["vendor.bluetooth.lhdc_codec.supported"] != "true" ||
+          props["persist.bluetooth.a2dp.lhdc"] != "true") return ""
+      bootfile = "/proc/sys/kernel/random/boot_id"
+      logfile = moddir "/.runtime/lhdc.log"
+      getline boot < bootfile
+      close(bootfile)
+      if (boot == "") return ""
+      getline record < logfile
+      close(logfile)
+      prefix = "OK LHDC safe (stock JNI) boot=" boot " mode="
+      if (record == prefix "v3") return "v3"
+      if (record == prefix "v5" && props["persist.bluetooth.a2dp.lhdcv5"] == "true" &&
+          props["persist.vendor.bluetooth.3rd.lhdcv5.support"] == "true") return "v5"
+      return ""
+    }
+    /^\[debug\.mio\.dolby\./ || /^\[init\.svc\.mio-dolby-spat\]/ || /^\[(persist\.|vendor\.)[^]]*lhdc/ {
       split($0, a, "\\]: \\[")
       k = substr(a[1], 2)
       v = a[2]
@@ -1165,18 +1187,27 @@ cmd_get() {
       props[k] = v
     }
     END {
+      safe = safe_lhdc()
+      st = ""; st_any = 0
+      while ((getline ln < f_status) > 0) {
+        if (ln ~ /^[[:space:]]*"lhdcModActive":[[:space:]]*(true|false),[[:space:]]*$/) {
+          if (safe != "") sub(/: *false,/, ": true,", ln)
+          ln = ln "\n    \"lhdcSafeMode\": " (safe == "" ? "null" : jesc(safe)) ","
+        }
+        st = st (st_any ? "\n" : "") ln
+        st_any = 1
+      }
+      close(f_status)
+      if (output == "status") {
+        print (st_any ? st : "{\"running\":false}")
+        exit
+      }
       printf "{\n"
       printf "  \"running\": %s,\n", running
       printf "  \"pids\": %s,\n", jesc(pids)
       printf "  \"masterOff\": %s,\n", off
       printf "  \"allDevices\": %s,\n", alldev
       printf "  \"modDir\": %s,\n", jesc(moddir)
-      st = ""; st_any = 0
-      while ((getline ln < f_status) > 0) {
-        st = st (st_any ? "\n" : "") ln
-        st_any = 1
-      }
-      close(f_status)
       if (st_any) printf "  \"status\": %s,\n", st
       else printf "  \"status\": null,\n"
 
@@ -1466,7 +1497,7 @@ case "$cmd" in
     printf '\n'
     ;;
   status)
-    if [ -s "$STATUS" ]; then cat "$STATUS"; else echo '{"running":false}'; fi
+    render_status status
     ;;
   set)
     [ $# -ge 2 ] || { echo "Usage: spkeq set <key> <val>"; exit 1; }

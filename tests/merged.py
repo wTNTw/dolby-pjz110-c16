@@ -4,6 +4,7 @@ from pathlib import Path
 from subprocess import run
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
+import json
 import os
 import shutil
 
@@ -48,7 +49,11 @@ case "$1" in
     ro.build.version.sdk) echo 36 ;;
     ro.build.display.id) echo 'PJZ110_16.0.10.501(CN01)' ;;
     ro.build.fingerprint) echo "$FP" ;;
-    '') [ ! -f "$ROOT/persist.bluetooth.a2dp.limit_bitrate" ] || echo '[persist.bluetooth.a2dp.limit_bitrate]: [existing]' ;;
+    '')
+        for key in "$ROOT"/*lhdc*; do
+            [ ! -f "$key" ] || echo "[${key##*/}]: [$(cat "$key")]"
+        done
+        [ ! -f "$ROOT/persist.bluetooth.a2dp.limit_bitrate" ] || echo '[persist.bluetooth.a2dp.limit_bitrate]: [existing]' ;;
     *) [ ! -f "$ROOT/$1" ] || cat "$ROOT/$1" ;;
 esac
 ''')
@@ -131,6 +136,43 @@ sha256sum(){
     # Test the actual CLI with simulated su/app_process and a temporary /dev tree.
     cli = module/'bin/spkeq'
     executable(cli, (pkg/'bin/spkeq').read_text().replace('/data/adb/spk-eq', str(cfg)))
+    # The raw service reports only legacy mods. Overlay safe mode on CLI output,
+    # never on disk. Require the same boot and every property requested that boot.
+    status = cfg/'status.json'
+    marker = module/'.runtime/lhdc.log'
+    def verify_mode(mode, legacy=False):
+        raw = json.dumps({'btCodec': {'lhdcModActive': legacy, 'codec': 'AAC'}}, indent=2)
+        status.write_text(raw)
+        for cmd in (['status'], ['get'], ['get', '--lite']):
+            result = run(['bash', str(cli), *cmd], capture_output=True, text=True, env=env, timeout=8)
+            assert result.returncode == 0, result
+            data = json.loads(result.stdout)
+            bt_state = data.get('status', data)['btCodec']
+            assert bt_state['lhdcSafeMode'] == mode, (cmd, mode, bt_state)
+            assert bt_state['lhdcModActive'] == (legacy or mode is not None)
+            assert bt_state['codec'] == 'AAC'
+        assert status.read_text() == raw
+    def boot_log(**override):
+        result = run(lhdc, env=dict(env, **override), text=True, capture_output=True, check=True)
+        marker.write_text(result.stdout)
+    verify_mode(None)
+    boot_log()
+    verify_mode('v5')
+    good = marker.read_text()
+    marker.write_text(good.replace('boot=', 'boot=stale-'))
+    verify_mode(None)
+    verify_mode(None, legacy=True)
+    boot_log(JNI_SHA='unknown')
+    verify_mode(None)
+    marker.write_text(good)
+    (root/'persist.vendor.bluetooth.3rd.lhdcv5.support').write_text('false')
+    verify_mode(None)
+    config.write_text('unlock_lhdc_v3=1\nunlock_lhdc_v5=0\n')
+    boot_log()
+    verify_mode('v3')
+    (root/'persist.bluetooth.a2dp.lhdc').write_text('false')
+    verify_mode(None)
+    print('CLI status/get/lite: LHDC V3/V5, stale boot, firmware rejection, property drift and legacy passed')
     shutil.copyfile(pkg/'spkeq-btbridge.dex', module/'spkeq-btbridge.dex')
     helper = module/'merge/btcodec.sh'
     helper.write_text('pidof(){ echo 123; }\n' + helper.read_text().replace('/data/adb', td).replace('/dev/.spkeq_dex', td+'/stage')

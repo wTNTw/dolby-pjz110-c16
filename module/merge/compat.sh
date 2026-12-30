@@ -36,11 +36,15 @@ lhdc() {
         skip 'stock Bluetooth JNI/APK mismatch'
     set_true vendor.bluetooth.lhdc_codec.supported
     set_true persist.bluetooth.a2dp.lhdc
+    mode=v3
     if flag unlock_lhdc_v5; then
         set_true persist.bluetooth.a2dp.lhdcv5
         set_true persist.vendor.bluetooth.3rd.lhdcv5.support
+        mode=v5
     fi
-    echo 'OK LHDC safe (stock JNI)'
+    # .runtime may be copied on upgrade. Only attest to this boot, after all readbacks.
+    boot=$(cat /proc/sys/kernel/random/boot_id) || fail 'boot id unavailable'
+    echo "OK LHDC safe (stock JNI) boot=$boot mode=$mode"
 }
 
 salt() {
