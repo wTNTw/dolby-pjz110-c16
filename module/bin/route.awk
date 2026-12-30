@@ -4,6 +4,7 @@ function finish(   k) {
     if (!output || !running || !media || io<=0) return
     outputs++
     game512=(games==1 && gameFmt=="5.1.2" && gameHz==48000)
+    if (gameSession && game512 && gameSid==gameSession && (isMixer || isSpatThread)) gameHit=1
     gameLayout=(games==1 ? gameFmt : games>1 ? "mixed" : "")
     gameDelay=(games==1 ? gameMs : 0)
     gameRate=(games==1 ? gameHz : 0)
@@ -63,7 +64,7 @@ tracks {
             sub(/^0X/, "", mask); sub(/^0+/, "", mask)
             fmt=(mask=="3" ? "2.0" : mask=="3F" || mask=="60F" ? "5.1" : mask=="63F" ? "7.1" : mask=="C003F" ? "5.1.2" : mask=="2D03F" ? "5.1.4" : mask=="C063F" ? "7.1.2" : mask=="2D63F" ? "7.1.4" : "other")
             if (gameUsage) {
-                games++; gameFmt=fmt; gameHz=f[j+8]+0; gameMs=trackLatency
+                games++; gameSid=only; gameFmt=fmt; gameHz=f[j+8]+0; gameMs=trackLatency
             }
             if (!media) { layout=fmt; inputRate=f[j+8]+0 }
             else {
@@ -107,6 +108,7 @@ enabled && (/- name: SpkEq Native IIR[ \t]*$/ || /e5a71301-5b2e-11ef-8a01-0242ac
 }
 END {
     finish()
+    if (gameSession) {print (outputs==1 && gameHit ? 1 : 0); exit}
     if (candidate) {printf "%.0f\n", (outputs==1 && (!guard || playerOK) && !blocked[target<0 ? -target : target] && !unsafeUsage ? target+0 : 0); exit}
     result=(!seen || outputs>1 ? "unknown" : !outputs ? "idle" : matched ? "attached" : spatMatched ? "spatializer" : "missing")
     printf "{\"dap\":\"%s\",\"io\":%d,\"rate\":%d,\"vqe\":%d,\"spkeq\":%d,\"gamedap\":%d,\"spat\":%d,\"spatThread\":%d,\"mixer\":%d,\"layout\":\"%s\",\"trackRate\":%d,\"renderer\":\"%s\",\"game512\":%d,\"trackLatencyMs\":%.2f,\"gameLayout\":\"%s\",\"gameRate\":%d,\"gameLatencyMs\":%.2f}\n",result,(outputs==1?last:0),(outputs==1?lastRate:0),(outputs==1?hasVoice+0:0),(outputs==1?nativeFx:0),(outputs==1?hasGameDap:0),(outputs==1?spatFx:0),(outputs==1?lastSpatThread:0),(outputs==1?lastMixer:0),(outputs==1?lastLayout:""),(outputs==1?lastInput:0),(outputs==1?lastRenderer:""),(outputs==1?game512:0),(outputs==1?latency:0),(outputs==1?gameLayout:""),(outputs==1?gameRate:0),(outputs==1?gameDelay:0)

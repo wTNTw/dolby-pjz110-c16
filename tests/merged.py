@@ -9,7 +9,7 @@ import os
 import shutil
 
 pkg = Path(os.environ['PAYLOAD'])
-assert sha256((pkg/'spk-eq.dex').read_bytes()).hexdigest() == 'baeef1d26ef7201fa203e9a51e1c32aae9f56b3d18977314e7dd55e69420af0a'
+assert sha256((pkg/'spk-eq.dex').read_bytes()).hexdigest() == '697491b5c9068fd39bfa136c26f46279ce6afb819ff8f2a15ab2ca0b2a7bb3d9'
 assert b'LSpkeqBtBridge;' in (pkg/'spkeq-btbridge.dex').read_bytes()
 assert 'Multimedia_Daemon_List' not in (pkg/'files.tsv').read_text()
 assert not list(pkg.rglob('*.apk')) and not list(pkg.rglob('libbluetooth_jni.so'))

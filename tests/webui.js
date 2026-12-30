@@ -351,6 +351,14 @@ function makeBundle(overrides) {
     }, 'musicDolbyManaged must lock Dolby & Spatializer UI and highlight spatial mode');
 
     assert(await page.locator('#dolbySpeakerQuick').evaluate(el => el.hidden));
+    const gaming = JSON.parse(JSON.stringify(lockedBundle));
+    Object.assign(gaming.status, {musicHpMode:'direct', routeName:'bt_a2dp'});
+    Object.assign(gaming.status.dolby, {gamePriority:true, spatEnabled:false});
+    await page.evaluate(b => { window.__mockBundle=b; },gaming);
+    await page.click('#btnRefresh');
+    await page.waitForFunction(() => document.getElementById('dolbyMusicLockMsg').textContent.includes('游戏优先'));
+    assert((await page.textContent('#gameRouteHint')).includes('游戏优先'));
+    assert(await page.locator('#btnGameRoute').isDisabled());
     Object.assign(lockedBundle.status, {externalRoute:false, routeType:2, routeName:'speaker',
       musicRecommend:false,musicDolbyManaged:false,musicBypassDap:false,speakerDapGuard:true,speakerWidthPaused:true});
     lockedBundle.status.dolby.activeScene='speaker';

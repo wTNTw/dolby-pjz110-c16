@@ -3285,7 +3285,9 @@
     if ($('dolbyMusicLockBanner')) {
       $('dolbyMusicLockBanner').classList.toggle('hidden', !musicDolbyLocked);
       if (musicDolbyLocked && $('dolbyMusicLockMsg')) {
-        if (isHpScene && musicHpMode === 'spatial') {
+        if (isHpScene && db.gamePriority) {
+          $('dolbyMusicLockMsg').textContent = db.spatEnabled ? '检测到游戏 5.1.2，等待空间音频让出输出。' : '游戏优先：已临时关闭空间音频，游戏结束后自动恢复。';
+        } else if (isHpScene && musicHpMode === 'spatial') {
           $('dolbyMusicLockMsg').textContent = '音乐推荐（杜比虚拟环绕）托管中：已启用手机端零染色杜比耳机虚拟环绕，并自动关闭多声道 Spatializer 确保双声道生效；退出推荐即恢复原样';
         } else if (isHpScene && musicHpMode === 'direct') {
           $('dolbyMusicLockMsg').textContent = '音乐推荐托管中，已暂停耳机 DAP 并开启' + (db.atmosRenderer ? '杜比全景声' : '系统空间音频') + '；如需手动调节请切换为「沿用个人杜比」';
@@ -3481,7 +3483,7 @@
         : '使用一加原厂空间音频，可选择下方四套头模。') + '开启后蓝牙双声道可能绕过 DAP。';
       var spatDescText = '';
       if (musicDolbyLocked && isHpScene) {
-        spatDescText = musicHpMode === 'spatial'
+        spatDescText = db.gamePriority ? '游戏优先期间临时让出空间音频。实际渲染请查看链路检测。' : musicHpMode === 'spatial'
           ? '已由「音乐推荐 · 杜比虚拟环绕」自动关闭，避免蓝牙双声道绕过杜比虚拟环绕（退出推荐自动恢复原状态）'
           : '已由「音乐推荐 · ' + engine + '」自动开启：普通双声道零染色待机，播放 5.1/7.1.4 多声道自动切入' + engine;
       } else if (!spatOn) {
@@ -3550,7 +3552,8 @@
       $('btnGameRoute').disabled = musicDolbyLocked || typeof db.spatEnabled !== 'boolean';
       $('btnGameRoute').dataset.next = spatOn ? '0' : '1';
       $('btnGameRoute').textContent = spatOn ? '关闭空间音频，优先游戏' : '开启空间音频';
-      $('gameRouteHint').textContent = musicDolbyLocked ? '音乐推荐正在托管空间音频'
+      $('gameRouteHint').textContent = db.gamePriority ? '游戏优先中；如仍走空间线程，请重新进入游戏。'
+        : musicDolbyLocked ? (musicHpMode === 'direct' && st.routeName === 'bt_a2dp' ? '蓝牙游戏 5.1.2 自动优先，结束后恢复空间音频。' : '音乐推荐正在托管空间音频')
         : (spatOn ? '空间线程可能绕过 GameDAP。' : '已关闭空间音频，等待游戏多声道输入。')
           + '切换会影响所有应用，可能短暂停音。退出游戏后可在此手动切回。';
       if ($('stackAgHint')) {

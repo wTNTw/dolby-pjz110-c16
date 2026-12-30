@@ -27,7 +27,21 @@ def effect(name,session=0,suspended='n'):
  - name: {name}
 """
 
+def game_confirm(text, session=10705):
+    return subprocess.check_output(['awk','-v',f'gameSession={session}','-f','module/bin/route.awk'],
+                                   input=text,text=True).strip() == '1'
+
 a=output(37)
+game_track=output(557,spatial=True).replace('00000003 48000 3 1','000C003F 48000 3 e')
+assert game_confirm(game_track)
+assert game_confirm(game_track.replace('7 (SPATIALIZER)','0 (MIXER)'))
+assert not game_confirm(game_track,10706)
+assert not game_confirm(game_track.replace('3 e 2','3 1 2'))
+assert not game_confirm(game_track.replace('48000','96000'))
+assert not game_confirm(game_track.replace('Standby: no','Standby: yes'))
+assert not game_confirm(game_track+a)
+assert not game_confirm(a)
+print("Exact game session: active 48 kHz 5.1.2, usage, ambiguity and thread checks passed")
 vqe='64a0f614-7fa4-48b8-b081-d59dc954616f'
 assert route(a+effect(vqe))['vqe']==1
 assert route(a+effect(vqe,0,'y'))['vqe']==0

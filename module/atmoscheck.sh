@@ -35,11 +35,26 @@ try() {
     "$BB" timeout -s KILL $(($1 + 30)) logcat -b main -v threadtime -T "$t" -s $TAGS > "$OUT.live" 2>/dev/null &
     reader=$!
     sleep 0.2
-    probe=$("$BB" timeout -s KILL $(($1 + 12)) "$M/atmosprobe" "$1" 2>&1)
+    # Capture the live output while the silent game track still exists. Do
+    # not use previous-session processing logs to infer the current route.
+    route=
+    if [ "$v" = 3 ] && [ "$1" -ge 3 ]; then
+        probeout=$(mktemp "$OUT.probe.XXXXXX") || result '没通过：无法创建探针临时文件'
+        "$BB" timeout -s KILL $(($1 + 12)) "$M/atmosprobe" "$1" > "$probeout" 2>&1 &
+        player=$!
+        sleep 1.6
+        route=$(dumpsys -t 1 media.audio_flinger 2>/dev/null | awk -f "$M/bin/route.awk")
+        wait "$player"
+        probe=$(cat "$probeout")
+        rm -f "$probeout"
+    else
+        probe=$("$BB" timeout -s KILL $(($1 + 12)) "$M/atmosprobe" "$1" 2>&1)
+    fi
     # 系统忙时日志会晚到，最多等 3 秒
     for wait in 1 2 3 4 5 6; do
         judge "$1"
         [ -n "$bad" ] || break
+        case "$bad" in *空间线程*) break ;; esac
         sleep 0.5
     done
     kill "$reader" 2>/dev/null
@@ -49,7 +64,8 @@ try() {
 judge() {
     log=$(grep -E 'create atmos channel|Do not support Atmos|isSupportAtmosGame|GAMEEXT, process type|create ATMOS effect|GameDAP effect is initialized|DlbDapBufferAdapter: configure|DownmixBufferProvider|Created effect DAP_game' "$OUT.live" | cut -c1-220)
     detail="$probe
-$log"
+$log
+$route"
     buf=$(echo "$probe" | sed -n 's/.*buffers=\([0-9]*\).*/\1/p')
     bad=
     case "$probe" in
@@ -57,6 +73,7 @@ $log"
             # 每秒应放约 100 个 10 ms 的缓冲；远少于此说明音轨卡住
             if [ "${buf:-0}" -lt $(($1 * 66)) ]; then bad="5.1.2 音轨卡住（$1 秒只放了 ${buf:-0} 个缓冲，应约 $(($1 * 100))）"
             elif [ "$v" != 3 ]; then :
+            elif echo "$route" | grep -q '"spatThread":1,.*"game512":1,'; then bad='5.1.2 游戏轨仍在空间线程，未确认 GameDAP；请在游戏优先生效后重试'
             elif ! has 'GAMEEXT, process type, -1' && ! has 'create ATMOS effect' && ! has 'GameDAP effect is initialized'; then bad='游戏能开全景声，但 AudioFlinger 没交给杜比游戏音效'
             elif ! has 'inChannelMask = 0x[Cc]003[Ff], outChannelMask = 0x3'; then bad='杜比游戏音效没按 5.1.2 进、双声道出建起来'
             fi ;;
@@ -69,7 +86,10 @@ $log"
     esac
 }
 audio=$(getprop init.svc_debug_pid.audioserver)
-for sec in 1 3; do
+# Give Bluetooth game priority time to change route, then retry with a new track.
+first=1
+if [ "$v" = 3 ] && grep -q '"routeName": "bt_a2dp"' /data/adb/spk-eq/status.json 2>/dev/null; then first=3; fi
+for sec in "$first" 3; do
     try "$sec"
     [ "$(getprop init.svc_debug_pid.audioserver)" = "$audio" ] || result '没通过：放 5.1.2 时音频服务重启了' "$detail"
     [ -n "$bad" ] || break

@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class DynEqService {
 
-    static final String VERSION = "v4.1-cos16.1";
+    static final String VERSION = "v4.1-cos16.4";
     static final int SESSION = 0;
     static final int CHANNELS = 2;
     static final int MAX_CUSTOM_POINTS = 64;
@@ -2155,6 +2155,55 @@ public class DynEqService {
     // -------------------------------------------------------------------------
     // 系统探测（路由 + 媒体音量 + 屏幕旋转 + 活跃播放应用），反射句柄全部缓存
     // -------------------------------------------------------------------------
+    // The OpenSL player reports USAGE_MEDIA to AudioService on PJZ110, but
+    // AudioFlinger sees USAGE_GAME. Never use the package or channel count alone.
+    static final class GamePriority {
+        int session;
+        long until, nextCheck;
+        volatile boolean active;
+
+        static boolean eligible(int route, int mode, String policy, boolean live) {
+            return live && route == 8 && mode == 0 && "direct".equals(policy);
+        }
+
+        static boolean candidate(int state, int mask, int rate) {
+            return state == 2 && rate == 48000 && (mask == 0xc003f || mask == 0x3000fc);
+        }
+
+        boolean update(boolean allowed, int id, long now, java.util.function.IntPredicate confirm) {
+            if (!allowed) {
+                session = 0;
+                nextCheck = until = 0;
+                return active = false;
+            }
+            if (id > 0 && session != 0 && session != id) nextCheck = 0;
+            if (id > 0 && now >= nextCheck) {
+                // One bounded dump on entry, not continuously while games/music play.
+                if (confirm.test(id)) {
+                    session = id;
+                    nextCheck = now + 10000;
+                } else {
+                    session = 0;
+                    nextCheck = now + 1500;
+                }
+            }
+            if (session != 0 && id == session) until = now + 6000;
+            else if (session != 0) { session = 0; nextCheck = 0; }
+            return active = now < until;
+        }
+
+        static boolean confirmed(int id) {
+            try {
+                Process p = new ProcessBuilder("/system/bin/sh", "-c",
+                        "dumpsys -t 1 media.audio_flinger | awk -v gameSession=" + id +
+                        " -f /data/adb/modules/spk_eq_master/bin/route.awk").start();
+                try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                    return p.waitFor(1500, TimeUnit.MILLISECONDS) && p.exitValue() == 0 && "1".equals(r.readLine());
+                } finally { if (p.isAlive()) p.destroyForcibly(); }
+            } catch (Exception ignored) { return false; }
+        }
+    }
+
     static final class DeviceProbe {
         android.content.Context sysContext;
         PackageManager pm;
@@ -2331,6 +2380,28 @@ public class DynEqService {
             } catch (Throwable t) {
                 return null;
             }
+        }
+
+        Method gameState, gameMask, gameRate, gameSession;
+        int gameCandidate() {
+            if (audioManager == null || mGetActivePlaybackConfigs == null) return 0;
+            try {
+                int id = 0;
+                for (Object c : (List<?>)mGetActivePlaybackConfigs.invoke(audioManager)) {
+                    if (gameState == null) {
+                        Class<?> t = c.getClass();
+                        gameMask = t.getMethod("getChannelMask");
+                        gameRate = t.getMethod("getSampleRate");
+                        gameSession = t.getMethod("getSessionId");
+                        gameState = t.getMethod("getPlayerState");
+                    }
+                    if (!GamePriority.candidate((int)gameState.invoke(c), (int)gameMask.invoke(c),
+                            (int)gameRate.invoke(c))) continue;
+                    if (id != 0) return 0; // Ambiguous simultaneous multichannel players.
+                    id = (int)gameSession.invoke(c);
+                }
+                return id;
+            } catch (Exception ignored) { return 0; }
         }
 
         int routeType() {
@@ -4512,6 +4583,7 @@ public class DynEqService {
         long retryAt;
         int retryCount;
         boolean autoWasOn;
+        final GamePriority gamePriority = new GamePriority();
         String musicPolicyActive = "none"; // none | spatial | direct
         // Suspend power only. Do not persist the temporary off state into the scene.
         boolean suspendMusicDap() {
@@ -4569,7 +4641,8 @@ public class DynEqService {
             if (first) loadScenes();
             boolean managed = !"none".equals(musicPolicy);
             boolean groupChanged = !group.equals(hpGroup);
-            String syncKey = target + "|" + rName + "|" + sceneAuto + "|" + musicPolicy + "|" + group;
+            boolean game = gamePriority.active && !isSpeaker && "direct".equals(musicPolicy);
+            String syncKey = target + "|" + rName + "|" + sceneAuto + "|" + musicPolicy + "|" + group + "|" + game;
             if (!syncKey.equals(failedSyncKey)) {
                 failedSyncKey = "";
                 retryAt = 0;
@@ -4583,7 +4656,7 @@ public class DynEqService {
             boolean wantHpSpat = managed && !isSpeaker && "direct".equals(musicPolicy);
             boolean externalDrift = false;
             if (suspendDap && managed && !policyChanged) {
-                externalDrift = !powerMatches(false) || gameDapEnabled || (wantHpSpat && spatAvailable && !spatEnabled);
+                externalDrift = !powerMatches(false) || gameDapEnabled || (wantHpSpat && spatAvailable && spatEnabled == game);
             } else if (applyMusicSpatial && !policyChanged) {
                 externalDrift = !dsOn || gameDapEnabled || !matches(DolbyScene.musicSpatialHeadphone())
                         || (spatAvailable && spatEnabled);
@@ -4653,7 +4726,7 @@ public class DynEqService {
                 boolean dapOk = applyScene(DolbyScene.musicSpatialHeadphone());
                 ok = spOk && dapOk;
             } else if (suspendDap) {
-                boolean spOk = isSpeaker ? restoreMusicSpatializerIfSaved() : ensureMusicSpatializer(true);
+                boolean spOk = isSpeaker ? restoreMusicSpatializerIfSaved() : ensureMusicSpatializer(!game);
                 boolean dapOk = suspendMusicDap();
                 ok = spOk && dapOk;
             } else {
@@ -6507,6 +6580,7 @@ public class DynEqService {
             sb.append("    \"spatAvailable\": ").append(dolby.spatAvailable).append(",\n");
             sb.append("    \"atmosRenderer\": ").append(dolby.atmosRenderer).append(",\n");
             sb.append("    \"spatEnabled\": ").append(dolby.spatEnabled).append(",\n");
+            sb.append("    \"gamePriority\": ").append(dolby.gamePriority.active).append(",\n");
             sb.append("    \"headTrackingActive\": ").append(dolby.headTrackingActive).append(",\n");
             sb.append("    \"headTrackerAvailable\": ").append(dolby.headTrackerAvailable).append(",\n");
             sb.append("    \"trackerSetting\": ").append(dolby.trackerSetting).append(",\n");
@@ -6638,6 +6712,9 @@ public class DynEqService {
         final DolbyController dolby = new DolbyController();
         dolby.ensureInit();
         final BtCodecProbe btCodec = new BtCodecProbe();
+        // The boot result, not a pending mode selected for the next reboot.
+        final boolean liveGameDap = ("\n" + readText("/data/adb/modules/spk_eq_master/.runtime/post-fs-data.log") + "\n")
+                .contains("\nATMOS_GAME 3 ok\n");
         log("原生引擎探测: registered=" + nativeFx.isRegistered(true)
                 + ", fused=" + new File(NATIVE_DISABLED_FLAG).exists());
 
@@ -6869,6 +6946,17 @@ public class DynEqService {
                                             fMusicManaged || dolby.autoWasOn != fSceneAuto || requestedProfile < 0) {
                                         if (dolby.releaseAppProfile()) ch = true;
                                     }
+                                }
+                                boolean watchGame = GamePriority.eligible(rt, audioMode, fMusicPolicy, liveGameDap)
+                                        && dolby.available && (dolby.spatAvailable || dolby.gamePriority.active);
+                                int gameId = watchGame ? probe.gameCandidate() : 0;
+                                boolean prior = dolby.gamePriority.active;
+                                boolean priority = dolby.gamePriority.update(watchGame, gameId,
+                                        System.nanoTime() / 1000000L, GamePriority::confirmed);
+                                if (priority != prior) {
+                                    dolby.autoWasOn = false; // Force a readback even after a route handoff.
+                                    log("GAME_PRIORITY " + (priority ? "enter" : "leave"));
+                                    ch = true;
                                 }
                                 if (fDolbyRouteOk && dolby.syncRouteScene(fSpk, fRouteName, fSceneAuto, fMusicPolicy, fGroup)) ch = true;
                                 if (fDolbyRouteOk) dolby.updatePlaybackPackage(playbackPackage);

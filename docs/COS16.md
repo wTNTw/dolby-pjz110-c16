@@ -6,7 +6,7 @@
 
 - 仅支持一加 13 国行 PJZ110，ColorOS 16.0.10.501(CN01)，Android 16 / SDK 36，完整系统指纹由安装器校验。系统升级后不自动放行。
 - 要求 KernelSU 系列的 `ksud initrc`、BusyBox 和 NoMount 2.4.0+（versionCode ≥ 875）。适配参考环境为 ReSukiSU、NoMount 896。
-- 模块 ID 为 `spk_eq_master`，版本 `v4.1-cos16.3`（454）。使用 DynEqService + WebUI，不内置独立 APK。首次安装选 Dolby 独立空间渲染器；升级保留已选的 OPlus 渲染器和调音设置。默认 `ATMOS_GAME=3`、`HRIR=2`、`AC4_MC=1`、`AC4_IMS=0`、`pa_drive=0`。渲染器选择不等于系统已打开空间音频。
+- 模块 ID 为 `spk_eq_master`，版本 `v4.1-cos16.4`（455）。使用 DynEqService + WebUI，不内置独立 APK。首次安装选 Dolby 独立空间渲染器；升级保留已选的 OPlus 渲染器和调音设置。默认 `ATMOS_GAME=3`、`HRIR=2`、`AC4_MC=1`、`AC4_IMS=0`、`pa_drive=0`。渲染器选择不等于系统已打开空间音频。
 - 本版未做真机安装或听感验收。不要用上游 SDK 37 的 ZIP 代替本版。建议保持硬件增压关闭；默认档不通过 sysfs 访问功放寄存器。切换渲染器会重启音频 HAL，避免在通话、录音或播放中操作。
 
 ## 构建
@@ -34,9 +34,9 @@ bash build.sh
 bash tests/run.sh
 ```
 
-产物：仓库根目录 `spk-eq-v4.1-cos16.3.zip`。测试在临时目录模拟手机路径，不执行真实挂载、重启或设备写入。浏览器回归需要可解析的 `playwright-core` 和 `CHROME_BIN`；也可设置 `CURVES_OUT=.local16/curves.json` 运行测试，再在有 Chromium 的环境执行 `node tests/webui.js .local16/curves.json`。
+产物：仓库根目录 `spk-eq-v4.1-cos16.4.zip`。测试在临时目录模拟手机路径，不执行真实挂载、重启或设备写入。浏览器回归需要可解析的 `playwright-core` 和 `CHROME_BIN`；也可设置 `CURVES_OUT=.local16/curves.json` 运行测试，再在有 Chromium 的环境执行 `node tests/webui.js .local16/curves.json`。
 
-可选 ABI 对照：将本机 vendor/lib64 下的 `android.hardware.audio.effect-V2-ndk`、`android.hardware.common-V2-ndk`、`android.hardware.common.fmq-V1-ndk`、`libaudio_aidl_conversion_common_ndk`、`libaudioaidlcommon`、`libaudioutils`、`libbase`、`libbinder`、`libc++`、`libcutils`、`libfmq`、`libhidlbase`、`libstagefright_foundation`、`libutils`、`libxml2`，system/lib64 的 `libbinder_ndk`、`liblog`，以及运行时 APEX 的 `libc`、`libdl`、`libm`（均带 .so 后缀）放到 `.local16/abi/`，执行 `python3 tests/abi16.py spk-eq-v4.1-cos16.3.zip`。仅对照符号名称，不能证明链接器命名空间、接口布局、SELinux 或硬件运行正确。
+可选 ABI 对照：将本机 vendor/lib64 下的 `android.hardware.audio.effect-V2-ndk`、`android.hardware.common-V2-ndk`、`android.hardware.common.fmq-V1-ndk`、`libaudio_aidl_conversion_common_ndk`、`libaudioaidlcommon`、`libaudioutils`、`libbase`、`libbinder`、`libc++`、`libcutils`、`libfmq`、`libhidlbase`、`libstagefright_foundation`、`libutils`、`libxml2`，system/lib64 的 `libbinder_ndk`、`liblog`，以及运行时 APEX 的 `libc`、`libdl`、`libm`（均带 .so 后缀）放到 `.local16/abi/`，执行 `python3 tests/abi16.py spk-eq-v4.1-cos16.4.zip`。仅对照符号名称，不能证明链接器命名空间、接口布局、SELinux 或硬件运行正确。
 
 ## 改动与验证边界
 
