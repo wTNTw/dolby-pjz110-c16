@@ -9,7 +9,7 @@ M="$MODPATH"
 
 ui_print " "
 ui_print "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-ui_print "  一加13 全场景杜比 + 扬声器精校 · v4.1-cos16.1"
+ui_print "  一加13 全场景杜比 + 扬声器精校 · v4.1-cos16.2"
 ui_print "  作者：600斤的立子 · All-in-One NoMount"
 ui_print "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 ui_print " "
@@ -44,6 +44,10 @@ echo "$backend" > "$M/backend" || abort "无法保存元模块状态"
 if [ ! -f "$MODPATH/spk-eq.dex" ] || [ ! -f "$MODPATH/bin/spkeq" ] || { [ ! -f "$MODPATH/system/odm/lib64/soundfx/libspkeqaidl.so" ] && [ ! -f "$MODPATH/odm/lib64/soundfx/libspkeqaidl.so" ]; }; then
   abort "! 安装包不完整，已终止刷入"
 fi
+
+for f in spkeq-btbridge.dex merge/compat.sh merge/salt.awk merge/compat.conf merge/btcodec.sh; do
+  [ -s "$M/$f" ] || abort "缺少合并组件：$f"
+done
 
 # Missing or truncated manifests must fail before any preinit or config writes.
 awk -F "$tab" 'NF!=4 || $1!="system"$2 || $3!~/^[0-9]+$/ || seen[$2]++ {bad=1}
@@ -130,7 +134,7 @@ set_perm_recursive "$MODPATH" 0 0 0755 0644
 while IFS="$tab" read -r source mode label; do
   set_perm "$MODPATH/$source" 0 0 "$mode" "$label"
 done < "$MODPATH/labels.tsv"
-for f in "$MODPATH"/*.sh "$MODPATH"/early/*.sh "$MODPATH/bin/spkeq" "$MODPATH/bin/spatial-response" "$MODPATH/atmosprobe"; do
+for f in "$MODPATH"/*.sh "$MODPATH"/early/*.sh "$MODPATH"/merge/*.sh "$MODPATH/bin/spkeq" "$MODPATH/bin/spatial-response" "$MODPATH/atmosprobe"; do
   [ -f "$f" ] && set_perm "$f" 0 0 0755
 done
 
@@ -176,6 +180,15 @@ ui_print "  ✓ 开机早期校验 (early/gate) 与 initrc 服务就绪"
 # 6. 初始化持久化配置（完整保留用户旧设置）
 CONF_DIR=/data/adb/spk-eq
 mkdir -p "$CONF_DIR"
+if [ ! -e "$CONF_DIR/compat.conf" ] && [ ! -L "$CONF_DIR/compat.conf" ]; then
+  cp "$M/merge/compat.conf" "$CONF_DIR/compat.conf" && chmod 0644 "$CONF_DIR/compat.conf" ||
+    ui_print "  ! 兼容配置初始化失败，将跳过 LHDC 与 SaltPlayer"
+fi
+for old in op13_lhdc_unlock SaltMusicEnhance; do
+  if [ -d "/data/adb/modules/$old" ] && [ ! -e "/data/adb/modules/$old/disable" ]; then
+    ui_print "  ! $old 仍启用：对应功能由旧模块负责，禁用旧模块并重启后接管"
+  fi
+done
 rm -f "$CONF_DIR/native_boot_pending" "$CONF_DIR/native_disabled"
 
 if [ ! -f "$CONF_DIR/dolby_stack.conf" ]; then
@@ -254,7 +267,7 @@ fi
 rm -f "$MODPATH/.runtime/player.off"
 
 ui_print " "
-ui_print "  ✦ v4.1-cos16.1 一体化安装完成！重启手机即可生效"
+ui_print "  ✦ v4.1-cos16.2 一体化安装完成！重启手机即可生效"
 ui_print "  ✦ 杜比全栈 + 20段GEQ + GameDAP + AC-4/HRIR/游戏全景声均已集成至 WebUI"
 ui_print "  ✦ 无需第三方杜比 App，开机失败一次自动安全回退原厂"
 ui_print " "

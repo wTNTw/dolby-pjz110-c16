@@ -73,6 +73,8 @@ def install(root, case, error):
         (mod/'early/vintf.tsv').write_text(line+'\n')
     if case == 'bad_xml':
         (mod/'early'/src).write_text('broken')
+    if case == 'missing_bridge':
+        (mod/'spkeq-btbridge.dex').unlink()
     if case == 'truncated':
         rows = (mod/'files.tsv').read_text().splitlines()
         (mod/'files.tsv').write_text('\n'.join(rows[:-1])+'\n')
@@ -110,6 +112,7 @@ def install(root, case, error):
             (prev/'remove').touch()
         if case == 'missing':
             (prev/'files.tsv').unlink()
+        write(cfg/'compat.conf', 'salt_whitelist=0\n')
         write(cfg/'engine.conf', 'preset=vocal\n')
         write(cfg/'dolby_stack.conf', 'FIX_AC3=0\n')
     if case == 'effects':
@@ -127,6 +130,7 @@ def install(root, case, error):
     assert proc.returncode == (42 if error else 0) and (error or '安装完成') in proc.stdout, (
         case, proc.stdout[-440:], proc.stderr[:300])
     if upgrade:
+        assert (cfg/'compat.conf').read_text() == 'salt_whitelist=0\n'
         assert (cfg/'engine.conf').read_text() == 'preset=vocal\n'
         assert (cfg/'dolby_stack.conf').read_text() == 'FIX_AC3=0\n'
     if error:
@@ -135,6 +139,7 @@ def install(root, case, error):
     assert (mod/'skip_mount').exists() and (mod/'backend').read_text().strip() == 'nomount'
     assert (mod/('system'+FX)).read_bytes() == ZIP.read('bin/oplus.xml' if upgrade else 'bin/dolby.xml')
     if not upgrade:
+        assert (cfg/'compat.conf').read_bytes() == ZIP.read('merge/compat.conf')
         assert 'pa_drive=0' in (cfg/'engine.conf').read_text().splitlines()
         assert 'ATMOS_GAME=3' in (cfg/'dolby_stack.conf').read_text().splitlines()
         post_fs(root, mod, early, nm)
@@ -234,7 +239,7 @@ esac
     assert not any('libaudioflinger.so' in name for name in ZIP.namelist())
 
 
-cases = dict(fresh=None, upgrade=None, split=None, disabled='NoMount', old_nm='NoMount',
+cases = dict(fresh=None, upgrade=None, split=None, missing_bridge='缺少合并组件', disabled='NoMount', old_nm='NoMount',
              truncated='载荷清单缺失', one_xml='VINTF 清单缺失', bad_xml='安装包清单校验失败',
              sdk='只支持 Android 16', ota='只适配 PJZ110', ap='APatch 暂不支持',
              effects='系统配置与适配版本不同', codec='系统配置与适配版本不同', template='早期启动路径错误',

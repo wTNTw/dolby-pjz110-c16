@@ -109,6 +109,30 @@ set_status '已开机，正在检查稳定性'
 tab=$(printf '\t')
 sha() { set -- $(sha256sum "$1" 2>/dev/null); echo "$1"; }
 . "$M/audio-health.sh"
+# spkeq-reboot-guard v1: only a NEW shutdown signal can interrupt this window.
+spk_since=$(date +%s)
+spk_old_request=$(getprop sys.shutdown.requested)
+spk_shutdown_started() {
+  local req now f stamp
+  case "$(getprop sys.powerctl)" in reboot|reboot,*|shutdown|shutdown,*) return 0 ;; esac
+  req=$(getprop sys.shutdown.requested)
+  if [ "$req" != "$spk_old_request" ]; then
+    case "$req" in 0*|1*) return 0 ;; esac
+  fi
+  now=$(date +%s)
+  case "$spk_since$now" in *[!0-9]*) return 1 ;; esac
+  [ -n "$spk_since" ] && [ -n "$now" ] || return 1
+  for f in /data/system/shutdown-checkpoints/checkpoints-*; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    stamp=${f##*-}
+    case "$stamp" in ''|*[!0-9]*) continue ;; esac
+    [ "${#stamp}" = 13 ] || continue
+    stamp=${stamp%???}
+    [ "$stamp" -ge "$spk_since" ] && [ "$stamp" -le "$now" ] && [ $((now-stamp)) -le 30 ] || continue
+    grep -q '^com.android.server.power.ShutdownThread.shutdownInner' "$f" 2>/dev/null && return 0
+  done
+  return 1
+}
 bad=
 if [ -z "$(eq_pids)" ]; then
   bad='DynEqService 未运行'
@@ -130,6 +154,17 @@ if [ -z "$bad" ]; then
   done < "$P/vintf.tsv"
   [ -n "$bad" ] || [ "$manifests" = 2 ] || bad='双清单记录不完整'
 fi
+
+# Interrupted is neither STABLE nor a failed boot. Keep boot_try and crash protection.
+case "$bad" in
+  '开机稳定性观察期间音频进程退出或重启'|'DynEqService 未运行'|'DynEqService 在稳定性观察期间退出')
+    if [ ! -e "$P/blocked" ] && spk_shutdown_started && ! audio_crashed; then
+      echo "INTERRUPTED shutdown during stability check: $bad"
+      log "稳定性检查被系统关机或重启中断，下次开机复查：$bad"
+      exit 0
+    fi
+    ;;
+esac
 
 setprop ctl.start mio-dolby-crash
 setprop ctl.start mio-dolby-log

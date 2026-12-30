@@ -53,6 +53,12 @@ javac --release 17 -nowarn -cp "$AJ" -d "$WORK/out" src/DynEqService.java
 echo "[3/6] 转 dex（打包全部内部类）"
 d8 --min-api 30 --output "$WORK/out" "$WORK/out"/*.class
 
+# The Bluetooth helper is a separate process. Never merge its classes into the DSP dex.
+mkdir -p "$WORK/bridge"
+javac --release 17 -nowarn -cp "$AJ" -d "$WORK/bridge" src/SpkeqBtBridge.java
+d8 --min-api 36 --lib "$AJ" --output "$WORK/bridge" "$WORK/bridge"/*.class
+cp "$WORK/bridge/classes.dex" "$WORK/out/spkeq-btbridge.dex"
+
 echo "[4/6] 组装 All-in-One NoMount 模块（集成杜比全栈 + 原生引擎，无第三方 App）"
 PKG="$WORK/pkg"
 mkdir -p "$PKG/bin" "$PKG/webroot" "$PKG/system/odm/lib64/soundfx"

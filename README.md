@@ -1,8 +1,10 @@
-# 一加 13 扬声器精校与移植杜比 · v4.1-cos16.1
+# 一加 13 扬声器精校与移植杜比 · v4.1-cos16.2
+
+**[三模块合并、开关与回退](docs/MERGE.md)**：以 `spk_eq_master` 为唯一宿主，新增 LHDC V3/V5 安全属性、SaltPlayer 九项白名单、独立蓝牙编码桥及正常重启识别。旧 LHDC/Salt 模块仍启用时分别让行，不自动禁用或删除它们。
 
 **[ColorOS 16 构建、迁移与验证说明](docs/COS16.md)** · 仅限 PJZ110_16.0.10.501(CN01)，Android 16 / SDK 36。当前为离线验证版，未在手机上安装验收。
 
-本分支 `spk-eq/cos16` 独立保留 [lizi600jin/OnePlus13-Dolby-Atmos](https://github.com/lizi600jin/OnePlus13-Dolby-Atmos) 的历史。默认使用 **Dolby 独立空间渲染器**，可切回 OPlus；硬件增压默认关闭。控制界面为 WebUI，不含独立 Dolby App。与 `main` 的 `dolby_pjz110_fix` **不能共存**。
+本分支 `merge/spkeq-cos16` 从 `spk-eq/cos16` 派生，独立保留 [lizi600jin/OnePlus13-Dolby-Atmos](https://github.com/lizi600jin/OnePlus13-Dolby-Atmos) 的历史。默认使用 **Dolby 独立空间渲染器**，可切回 OPlus；硬件增压默认关闭。控制界面为 WebUI，不含独立 Dolby App。与 `main` 的 `dolby_pjz110_fix` **不能共存**。
 
 ## 上游版本记录（实测数据来自原作者，不代表本分支已真机验证）
 
@@ -95,7 +97,7 @@
 
 ## 安装与使用
 
-1. 按 [COS16.md](docs/COS16.md) 准备本地输入，运行 `bash build.sh`、`bash tests/run.sh`，生成并验证 `spk-eq-v4.1-cos16.1.zip`。
+1. 按 [COS16.md](docs/COS16.md) 准备本地输入，运行 `bash build.sh`、`bash tests/run.sh`，生成并验证 `spk-eq-v4.1-cos16.2.zip`。
 2. 仅在已备份且能回退的测试机上安装。独立杜比用户须先卸载旧模块并重启，确认旧服务消失后才可安装。两个模块的配置不互通。
 3. 打开模块页点击 **「打开」** 进入 WebUI 调音台，点击 **「执行」** 可切换本模块 DSP 进行对比，杜比与系统空间音频由各自的开关控制。
 

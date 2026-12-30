@@ -1636,49 +1636,9 @@ case "$cmd" in
     case "$result" in "OK "*) ;; *) exit 1 ;; esac
     ;;
   btcodec)
-    [ -f "$MODDIR/spk-eq.dex" ] || { echo "ERR missing dex"; exit 1; }
-    bt_nosave=0
-    if [ "$1" = "--nosave" ]; then
-      bt_nosave=1
-      shift
-    fi
-    if [ "$1" = "best" ]; then
-      bt_args="best"
-    else
-      t="$1"; sr="${2:-0}"; bt="${3:-0}"; s1="${4:-}"
-      is_signed_int "$t" || { echo "ERR invalid codec type"; exit 1; }
-      case "$sr" in ''|*[!0-9]*) echo "ERR invalid sample rate mask"; exit 1 ;; esac
-      case "$bt" in ''|*[!0-9]*) echo "ERR invalid bits mask"; exit 1 ;; esac
-      if [ -n "$s1" ]; then
-        is_signed_int "$s1" || { echo "ERR invalid quality mode"; exit 1; }
-        bt_args="$t $sr $bt $s1"
-      else
-        bt_args="$t $sr $bt"
-      fi
-    fi
-    dex_dir="/dev/.spkeq_dex"
-    bt_dex="$dex_dir/spk-eq.dex"
-    rm -f /data/local/tmp/op13_spkeq_bt.dex 2>/dev/null
-    mkdir -p "$dex_dir" && chmod 755 "$dex_dir" || { echo "ERR stage dex dir"; exit 1; }
-    if [ ! -f "$bt_dex" ] || ! cmp -s "$MODDIR/spk-eq.dex" "$bt_dex"; then
-      dtmp="$bt_dex.tmp.$$"
-      cp -f "$MODDIR/spk-eq.dex" "$dtmp" && chmod 644 "$dtmp" && mv -f "$dtmp" "$bt_dex" || { rm -f "$dtmp"; echo "ERR stage dex"; exit 1; }
-    fi
-    out=$(su 1000 -c "CLASSPATH=$bt_dex /system/bin/app_process /system/bin DynEqService --set-bt-codec $bt_args" 2>&1)
-    rc=$?
-    if [ "$rc" -eq 0 ] && [ "$bt_nosave" -eq 0 ]; then
-      parsed=$(echo "$out" | awk '/OK_BTCODEC/{t="";sr="";bt="";s1="";for(i=1;i<=NF;i++){if($i~/^type=/)t=substr($i,6);if($i~/^srMask=/)sr=substr($i,8);if($i~/^bitsMask=/)bt=substr($i,10);if($i~/^s1=/)s1=substr($i,4);} if(t!="") print t,sr,bt,s1}')
-      if [ -n "$parsed" ]; then
-        printf '%s\n' "$parsed" > "$D/bt_save_pref.flag"
-        chmod 644 "$D/bt_save_pref.flag" 2>/dev/null
-      fi
-    fi
-    sleep 0.4
-    : > "$D/bt_refresh.flag"
-    chmod 644 "$D/bt_refresh.flag" 2>/dev/null
-    (sleep 1.1; : > "$D/bt_refresh.flag"; chmod 644 "$D/bt_refresh.flag" 2>/dev/null) </dev/null >/dev/null 2>&1 &
-    echo "$out"
-    [ "$rc" -eq 0 ] || exit 1
+    # WebUI and DynEqService share this command, not the notification/DSP dex.
+    . "$MODDIR/merge/btcodec.sh" || exit 1
+    bt_apply "$@"
     ;;
   native-reset)
     rm -f "$D/native_disabled" "$D/native_boot_pending"

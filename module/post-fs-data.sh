@@ -1,6 +1,6 @@
 #!/system/bin/sh
 # ==============================================================================
-# post-fs-data: 一加13 全场景杜比 + 扬声器精校 v4.1-cos16.1 (NoMount 2.4+)
+# post-fs-data: 一加13 全场景杜比 + 扬声器精校 v4.1-cos16.2 (NoMount 2.4+)
 # 在 NoMount 加载模块文件之前运行，决定本次开机是否放行并重设全部 SELinux 标签。
 # ==============================================================================
 M="${0%/*}"
@@ -9,6 +9,12 @@ R="$M/.runtime"
 mkdir -p "$R"
 exec > "$R/post-fs-data.log" 2>&1
 rm -f "$R/refuse" "$R/refuse.boot"
+
+# Independent of Dolby readiness. One failed optional feature cannot skip the other.
+for feature in lhdc salt; do
+    "$BB" timeout 3 /system/bin/sh "$M/merge/compat.sh" "$feature" > "$R/$feature.log" 2>&1 ||
+        echo "WARN $feature failed or timed out ($?)"
+done
 
 P=$(preinit_dir)
 if [ -n "$P" ] && [ -f "$P/blocked" ] && [ ! -e "$M/disable" ] && [ ! -e "$M/remove" ]; then

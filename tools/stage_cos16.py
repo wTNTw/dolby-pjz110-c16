@@ -172,7 +172,8 @@ def stage(pkg, out, ndk):
     # WSL/DrvFS can report mode 0777 even for non-executable source files.
     for path in pkg.rglob('*'):
         path.chmod(0o755 if path.is_dir() else 0o644)
-    for name, target in [('classes.dex', 'spk-eq.dex'), ('spatial-response', 'bin/spatial-response'),
+    for name, target in [('classes.dex', 'spk-eq.dex'), ('spkeq-btbridge.dex', 'spkeq-btbridge.dex'),
+                         ('spatial-response', 'bin/spatial-response'),
                          ('libspkeqaidl.so', 'system/odm/lib64/soundfx/libspkeqaidl.so'),
                          ('libpjzvqeaidl.so', 'system/vendor/lib64/soundfx/libpjzvqeaidl.so')]:
         shutil.copyfile(out/name, pkg/target)

@@ -3020,7 +3020,8 @@
     state.appAuto = (st.appAuto !== false);
     state.abComparing = off;
 
-    if (st.version) $('verTag').textContent = String(st.version).replace(/^v(\d+\.\d+)\.0$/, 'v$1');
+    // The module version is independent of the unchanged DynEqService engine.
+    if (st.version) $('verTag').title = 'DynEqService ' + st.version;
 
     var dot = $('statusDot'), pBtn = $('btnMaster'), abBtn = $('btnAB');
     var isNativeLive = (st.activeEngine === 'native_iir');
